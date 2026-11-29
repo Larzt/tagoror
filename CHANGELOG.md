@@ -4,6 +4,23 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.12] — 2026-11-29
+
+### Added
+
+- **Colecciones: tags of your own, picked from a list.** Each collection has
+  its list of tags, under *Etiquetas* in *Editar colección*: **+ Etiqueta**
+  adds one, a row's name renames it on every item that has it, and **×**
+  takes it off them (the count beside it says on how many). Two renamed to
+  the same name become one.
+- In the item's card, **+ Etiqueta** opens the list with a **search field**
+  over it instead of a field where the tag had to be typed: typing filters
+  it, Enter or a click picks one, and a name that is not there is offered as
+  *Crear «…»*; it joins the list on *Guardar*.
+- Tags typed on items before this version make up each collection's first
+  list, A–Z, and lists and items compare tags without case, so
+  "Fantasía" and "fantasía" are one.
+
 ## [1.3.11] — 2026-11-29
 
 ### Changed

@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QDate>
 #include <QDateTime>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
@@ -96,6 +97,10 @@ struct Collection {
     QList<CollectionState> states;
     QStringList fields;                ///< Built-in keys turned on.
     QList<CollectionField> custom;     ///< The user's own, always on.
+    /// 1.3.12: the tags items are tagged with, picked from a list rather than
+    /// typed each time. In the user's order. Tags already on items before
+    /// there was a list join it on load (Coll::adoptTags()).
+    QStringList tags;
     /// Built-in fields this collection has been offered: one added later
     /// (Sinopsis in 1.3.3) turns on in collections whose template uses it,
     /// once, and stays off if turned off afterwards.
@@ -245,6 +250,22 @@ bool filtersByLength(const Collection &c);
 /// CollectionItem::synopsis where that is empty, and the own field goes.
 /// Returns whether anything changed.
 bool adoptSynopsisField(Collection &c, const QList<CollectionItem *> &items);
+/// 1.3.12: the tags on @p c's items that its list lacks join it, A–Z after
+/// the ones it has (tags were typed per item before there was a list).
+/// Compared without case, so "Fantasía" and "fantasía" are one. Returns
+/// whether anything changed.
+bool adoptTags(Collection &c, const QList<CollectionItem *> &items);
+/// What can be picked for an item of @p c: its list, then any tag an item
+/// carries that the list lacks (one arrived by sync before the list did).
+QStringList tagChoices(const Collection &c, const QList<CollectionItem *> &items);
+/// Whether @p list has @p tag, without case.
+bool hasTag(const QStringList &list, const QString &tag);
+/// Renames and removes tags on the items of @p collectionId in one pass:
+/// @p byLower maps a tag, lowercased, to its new name, or to an empty one to
+/// take it off. Done at once so that renaming A to B and B to C together does
+/// not turn the A into C. Two that end up the same are kept once.
+void remapTags(const QList<CollectionItem *> &items, const QString &collectionId,
+               const QHash<QString, QString> &byLower);
 /// Moves @p item to @p index inside @p order (the queue as shown), giving it a
 /// queuePos between its new neighbours and, if it lands among another
 /// priority, that priority.
