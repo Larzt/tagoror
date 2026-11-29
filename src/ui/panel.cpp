@@ -385,9 +385,14 @@ void Panel::installShortcuts() {
     });
     key(QKeySequence(Qt::CTRL | Qt::Key_Comma), [this] { openPage(m_settings); });
     key(QKeySequence(Qt::CTRL | Qt::Key_M), [this] {
-        if (appMode()) showMinimized();
+        if (Desktop::tiling()) close();   // nothing to minimise to: the background
+        else if (appMode()) showMinimized();
         else collapse();
     });
+    // Closing only sends it to the background there, so quitting needs a key of
+    // its own (the tray's "Quit" may not exist: not every bar has a tray).
+    if (Desktop::tiling())
+        key(QKeySequence(Qt::CTRL | Qt::Key_Q), [] { qApp->quit(); });
 
     // Areas moved from Ctrl+1…9 to Alt+1…9 when the pages took Ctrl.
     key(QKeySequence(Qt::CTRL | Qt::Key_T), [this] { newArea(); });
@@ -1548,7 +1553,8 @@ void Panel::showRestored() {
 }
 
 void Panel::setAppMode(bool on) {
-    if (on == appMode()) return;
+    // A tiling compositor has no widget to go back to.
+    if (on == appMode() || Desktop::tiling()) return;
     // App mode has no shadow margin: the window shrinks or grows by those margins
     // so the panel inside keeps its size.
     const int delta = 2 * Navigator::kShadowMargin * (on ? -1 : 1);
@@ -1600,13 +1606,16 @@ void Panel::applyAppModeChrome() {
             row->insertWidget(appMode() ? more + 1 : more, m_foldBtn);
         }
     }
-    if (m_maxBtn) m_maxBtn->setVisible(appMode());
+    // A tiling compositor has no minimise and maximises with its own keys: only
+    // close is left, and it sends the window to the background.
+    if (m_foldBtn) m_foldBtn->setVisible(!Desktop::tiling());
+    if (m_maxBtn) m_maxBtn->setVisible(appMode() && !Desktop::tiling());
     if (m_closeBtn) m_closeBtn->setVisible(appMode());
     refreshMaxButton();
 }
 
 void Panel::toggleMaximized() {
-    if (!appMode()) return;
+    if (!appMode() || Desktop::tiling()) return;
     if (isMaximized()) showNormal();
     else showMaximized();
 }
@@ -3107,17 +3116,25 @@ void Panel::openMoreMenu(QWidget *anchor) {
     auto *menu = new Popup(m_theme, this);
     menu->addShortcutItem("command", L("Paleta de comandos"), "Ctrl+K", [this] { openPalette(); });
     menu->addShortcutItem("gear", L("Ajustes"), "Ctrl+,", [this] { openPage(m_settings); });
-    menu->addShortcutItem(appMode() ? "check" : "window", L("Modo aplicación"), QString(),
-                          [this] { setAppMode(!appMode()); });
-    if (appMode())
-        menu->addShortcutItem("minus", L("Minimizar"), "Ctrl+M", [this] { showMinimized(); });
-    else
-        menu->addShortcutItem("dock", L("Plegar a icono"), "Ctrl+M", [this] { collapse(); });
+    if (!Desktop::tiling()) {
+        menu->addShortcutItem(appMode() ? "check" : "window", L("Modo aplicación"), QString(),
+                              [this] { setAppMode(!appMode()); });
+        if (appMode())
+            menu->addShortcutItem("minus", L("Minimizar"), "Ctrl+M", [this] { showMinimized(); });
+        else
+            menu->addShortcutItem("dock", L("Plegar a icono"), "Ctrl+M", [this] { collapse(); });
+    }
     menu->addSeparator();
     menu->addShortcutItem("info", L("Acerca de Tagoror"), QString(), [this, anchor] {
         QPointer<QWidget> at(anchor);
         QTimer::singleShot(0, this, [this, at] { if (at) openAbout(at); });
     });
+    // Under a tiling compositor the window is always a window, and closing it
+    // only sends it to the background: quitting goes here (and Ctrl+Q).
+    if (Desktop::tiling()) {
+        menu->addSeparator();
+        menu->addShortcutItem("close", L("Salir de Tagoror"), "Ctrl+Q", [] { qApp->quit(); });
+    }
     menu->showUnder(anchor);
 }
 
@@ -3314,6 +3331,11 @@ void Panel::buildTrayMenu() {
                 app->setChecked(appMode());
             });
 
+    // A tiling compositor stacks, minimises and maximises nothing on request,
+    // and the window is always a window: what is left is show, create and quit.
+    if (Desktop::tiling())
+        for (QAction *a : {front, back, fold, app}) a->setVisible(false);
+
     m_tray->setContextMenu(m_trayMenu);
 }
 
@@ -3346,7 +3368,10 @@ void Panel::sendToBack() {
 }
 
 void Panel::closeEvent(QCloseEvent *e) {
-    if (!m_tray) {
+    // Under a tiling compositor closing goes to the background even with no tray:
+    // opening Tagoror again from the launcher brings this one back (the single
+    // instance socket in main.cpp), and Ctrl+Q or "⋯" quit.
+    if (!m_tray && !Desktop::tiling()) {
         // Without a tray icon there is no way to get it back, so closing quits (and
         // the destructor saves).
         e->accept();
@@ -3434,7 +3459,8 @@ void Panel::buildResizeGrips() {
 /// inside the window, but that is enough to grab.
 void Panel::placeResizeGrips() {
     if (m_grips.isEmpty() || !m_nav) return;   // still being built
-    const bool on = !isMaximized() && !m_nav->folded();
+    // The compositor sizes tiled windows: grips would only steal the edges.
+    const bool on = !isMaximized() && !m_nav->folded() && !Desktop::tiling();
     // The shadow margin is not frame: the edges are those of the shell.
     const int m = shadowMargin();
     const QRect f = rect().adjusted(m, m, -m, -m);

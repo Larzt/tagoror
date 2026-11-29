@@ -111,6 +111,7 @@ QJsonObject Collection::toJson() const {
     QJsonArray cu;
     for (const CollectionField &f : custom) cu.append(f.toJson());
     o["custom"] = cu;
+    o["tags"] = QJsonArray::fromStringList(tags);
     o["sort"] = sortKey;
     o["ascending"] = sortAscending;
     o["goal"] = goal;
@@ -145,6 +146,10 @@ Collection *Collection::fromJson(const QJsonObject &o) {
     delete t;
     c->known = builtinFields();
     for (const QJsonValue v : o["custom"].toArray()) c->custom.append(CollectionField::fromJson(v.toObject()));
+    for (const QJsonValue v : o["tags"].toArray()) {
+        const QString t = v.toString().simplified();
+        if (!t.isEmpty() && !Coll::hasTag(c->tags, t)) c->tags << t;
+    }
     c->sortKey = o["sort"].toString(kByPriority);
     if (!sortKeys().contains(c->sortKey)) c->sortKey = kByPriority;
     c->sortAscending = o.contains("ascending") ? o["ascending"].toBool() : defaultAscending(c->sortKey);
@@ -381,6 +386,53 @@ bool adoptSynopsisField(Collection &c, const QList<CollectionItem *> &items) {
         return true;
     }
     return false;
+}
+
+bool hasTag(const QStringList &list, const QString &tag) {
+    return list.contains(tag, Qt::CaseInsensitive);
+}
+
+namespace {
+/// The tags on @p c's items that @p known lacks, A–Z.
+QStringList missingTags(const Collection &c, const QList<CollectionItem *> &items,
+                        const QStringList &known) {
+    QStringList out;
+    for (const CollectionItem *i : items) {
+        if (i->collection != c.id) continue;
+        for (const QString &t : i->tags)
+            if (!t.isEmpty() && !hasTag(known, t) && !hasTag(out, t)) out << t;
+    }
+    std::sort(out.begin(), out.end(), [](const QString &a, const QString &b) {
+        return QString::localeAwareCompare(a.toLower(), b.toLower()) < 0;
+    });
+    return out;
+}
+}  // namespace
+
+bool adoptTags(Collection &c, const QList<CollectionItem *> &items) {
+    const QStringList missing = missingTags(c, items, c.tags);
+    if (missing.isEmpty()) return false;
+    c.tags << missing;
+    return true;
+}
+
+QStringList tagChoices(const Collection &c, const QList<CollectionItem *> &items) {
+    return c.tags + missingTags(c, items, c.tags);
+}
+
+void remapTags(const QList<CollectionItem *> &items, const QString &collectionId,
+               const QHash<QString, QString> &byLower) {
+    if (byLower.isEmpty()) return;
+    for (CollectionItem *i : items) {
+        if (i->collection != collectionId) continue;
+        QStringList out;
+        for (const QString &t : std::as_const(i->tags)) {
+            const auto it = byLower.constFind(t.toLower());
+            const QString now = it == byLower.constEnd() ? t : *it;
+            if (!now.isEmpty() && !hasTag(out, now)) out << now;
+        }
+        i->tags = out;
+    }
 }
 
 int finishedIn(const QList<CollectionItem *> &items, const Collection &c, int year) {

@@ -630,6 +630,8 @@ void Store::loadCollections() {
     // An own "Sinopsis" field, from before the built-in one: saved as the
     // built-in one from the next save on.
     for (Collection *c : m_collections) Coll::adoptSynopsisField(*c, m_collectionItems);
+    // Tags typed per item before 1.3.12 make up each collection's first list.
+    for (Collection *c : m_collections) Coll::adoptTags(*c, m_collectionItems);
 }
 
 /// Separate from save() so it can be skipped: an unreadable birthdays.json is

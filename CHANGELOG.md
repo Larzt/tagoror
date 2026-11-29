@@ -4,6 +4,37 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.12] — 2026-11-29
+
+### Added
+
+- **Colecciones: tags of your own, picked from a list.** Each collection has
+  its list of tags, under *Etiquetas* in *Editar colección*: **+ Etiqueta**
+  adds one, a row's name renames it on every item that has it, and **×**
+  takes it off them (the count beside it says on how many). Two renamed to
+  the same name become one.
+- In the item's card, **+ Etiqueta** opens the list with a **search field**
+  over it instead of a field where the tag had to be typed: typing filters
+  it, Enter or a click picks one, and a name that is not there is offered as
+  *Crear «…»*; it joins the list on *Guardar*.
+- Tags typed on items before this version make up each collection's first
+  list, A–Z, and lists and items compare tags without case, so
+  "Fantasía" and "fantasía" are one.
+
+## [1.3.11] — 2026-11-29
+
+### Changed
+
+- **Tiling compositors (Hyprland, Sway, i3, niri, river): always a window.**
+  There is no desktop to stick the widget on, so Tagoror opens as an ordinary
+  window whatever *Modo aplicación* says (the preference is kept for regular
+  desktops). The header keeps only **close**, which sends it to the
+  background as Discord does: reminders and timers keep running, and the
+  tray icon or launching Tagoror again brings it back, even with no tray in
+  the bar. Minimise, maximise, the dock, the resize grips and the
+  *Modo aplicación* switch are gone there; **Ctrl+M** also sends it to the
+  background, and **Ctrl+Q** or *Salir de Tagoror* in "⋯" quits.
+
 ## [1.3.10] — 2026-11-09
 
 ### Changed

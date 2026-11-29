@@ -16,7 +16,9 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <memory>
 
+#include "core/lang.hpp"
 #include "ui/datetimepicker.hpp"
 #include "ui/keynav.hpp"
 
@@ -252,6 +254,85 @@ void Popup::addIconChoice(const QStringList &iconKinds, const QStringList &tips,
     }
     row->addStretch();
     m_col->addWidget(host);
+}
+
+void Popup::addSearchList(const QString &placeholder, const QStringList &options,
+                          const QString &createLabel, std::function<void(const QString &)> pick) {
+    // Rows are capped rather than scrolled: a scroll area takes Up and Down for
+    // itself, and walking the rows with them is what a menu is for.
+    constexpr int kShown = 8;
+
+    auto *host = new QWidget;
+    auto *l = new QHBoxLayout(host);
+    l->setContentsMargins(7, 4, 7, 5);
+    auto *edit = new QLineEdit;
+    edit->setObjectName("popupEdit");
+    edit->setPlaceholderText(placeholder);
+    edit->setClearButtonEnabled(true);
+    edit->setFixedWidth(kRowWidth - 14);
+    l->addWidget(edit);
+    m_col->addWidget(host);
+
+    auto *list = new QWidget;
+    auto *rows = new QVBoxLayout(list);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(1);
+    m_col->addWidget(list);
+
+    // What Enter picks: the first row shown.
+    auto first = std::make_shared<std::function<void()>>();
+    const auto choose = [this, pick](const QString &value) {
+        run([value, pick] { if (pick) pick(value); });
+    };
+    const auto rebuild = [this, rows, edit, options, createLabel, first, choose] {
+        while (QLayoutItem *it = rows->takeAt(0)) {
+            if (QWidget *w = it->widget()) {
+                w->hide();
+                w->deleteLater();
+            }
+            delete it;
+        }
+        *first = nullptr;
+        const QString text = edit->text().simplified();
+        // The exact match first, then the rest in their order.
+        QStringList found;
+        bool exact = false;
+        for (const QString &o : options) {
+            if (!text.isEmpty() && !o.contains(text, Qt::CaseInsensitive)) continue;
+            if (o.compare(text, Qt::CaseInsensitive) == 0) {
+                exact = true;
+                found.prepend(o);
+            } else {
+                found << o;
+            }
+        }
+        const QColor muted(Theme::muted());
+        for (int i = 0; i < found.size() && i < kShown; ++i) {
+            const QString o = found.at(i);
+            rows->addWidget(new PopupRow(paintIcon("tag", muted), o, QString(),
+                                         [choose, o] { choose(o); }));
+            if (i == 0) *first = [choose, o] { choose(o); };
+        }
+        if (found.size() > kShown) {
+            auto *more = new QLabel(L("%1 más · escribe para filtrar").arg(found.size() - kShown));
+            more->setObjectName("popupText");
+            more->setContentsMargins(10, 2, 10, 4);
+            rows->addWidget(more);
+        }
+        if (!text.isEmpty() && !exact && !createLabel.isEmpty()) {
+            rows->addWidget(new PopupRow(paintIcon("plus", m_theme.accent), createLabel.arg(text),
+                                         QString(), [choose, text] { choose(text); }));
+            if (!*first) *first = [choose, text] { choose(text); };
+        }
+        // The popup follows its rows: shorter as they are filtered out.
+        if (isVisible()) QTimer::singleShot(0, this, [this] { adjustSize(); });
+    };
+    rebuild();
+    QObject::connect(edit, &QLineEdit::textChanged, this, rebuild);
+    QObject::connect(edit, &QLineEdit::returnPressed, this, [first] {
+        if (*first) (*first)();
+    });
+    QTimer::singleShot(0, edit, qOverload<>(&QWidget::setFocus));
 }
 
 void Popup::addText(const QString &text) {

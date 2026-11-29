@@ -456,7 +456,9 @@ void editItem(const Theme *theme, QWidget *host, Store *store, Collection *c, Co
         col->addWidget(pb);
     }
 
-    // Tags: chips that go away on a click, and a field that adds one on Enter.
+    // Tags: chips that go away on a click, and "+ Etiqueta", which opens the
+    // collection's list with a search field over it (1.3.12). What is typed
+    // and not on the list can be created there; it joins the list on Guardar.
     auto *tagBox = new QWidget;
     auto *tagCol = new QVBoxLayout(tagBox);
     tagCol->setContentsMargins(0, 0, 0, 0);
@@ -467,9 +469,9 @@ void editItem(const Theme *theme, QWidget *host, Store *store, Collection *c, Co
     chipGrid->setContentsMargins(0, 0, 0, 0);
     chipGrid->setSpacing(5);
     tagCol->addWidget(chips);
-    QLineEdit *newTag = field(QString());
-    newTag->setPlaceholderText(L("+ etiqueta · Intro"));
-    tagCol->addWidget(newTag);
+    auto *addTag = button("noticeAction", L("+ Etiqueta"));
+    addTag->setToolTip(L("Elegir de la lista o crear una"));
+    tagCol->addWidget(addTag, 0, Qt::AlignLeft);
     col->addWidget(tagBox);
     auto tags = std::make_shared<QStringList>(draft->tags);
     auto rebuildTags = std::make_shared<std::function<void()>>();
@@ -495,12 +497,29 @@ void editItem(const Theme *theme, QWidget *host, Store *store, Collection *c, Co
         chips->setVisible(!tags->isEmpty());
     };
     (*rebuildTags)();
-    QObject::connect(newTag, &QLineEdit::returnPressed, newTag, [newTag, tags, rebuildTags] {
-        const QString t = newTag->text().simplified();
-        newTag->clear();
-        if (t.isEmpty() || tags->contains(t)) return;
-        tags->append(t);
-        (*rebuildTags)();
+    QObject::connect(addTag, &QToolButton::clicked, addTag, [=] {
+        Collection *coll = store->collection(collId);
+        if (!coll) return;
+        // The list, without what the item already has.
+        QStringList offered;
+        for (const QString &t : Coll::tagChoices(*coll, store->collectionItems()))
+            if (!Coll::hasTag(*tags, t)) offered << t;
+        auto *menu = new Popup(*theme, addTag);
+        menu->addHeader(L("Etiquetas"));
+        if (coll->tags.isEmpty() && offered.isEmpty())
+            menu->addText(L("Aún no hay etiquetas: escribe una para crearla. También se "
+                            "gestionan en Editar colección."));
+        QPointer<QToolButton> at(addTag);
+        QPointer<Overlay> box(ov);
+        menu->addSearchList(L("Buscar o crear…"), offered, L("Crear «%1»"),
+                            [at, box, tags, rebuildTags](const QString &picked) {
+            const QString t = picked.simplified();
+            if (!at || t.isEmpty() || Coll::hasTag(*tags, t)) return;
+            tags->append(t);
+            (*rebuildTags)();
+            if (box) box->relayout();
+        });
+        menu->showBelow(addTag);
     });
 
     // The reading notes: a Markdown note of its own, opened on its page.
@@ -658,6 +677,9 @@ void editItem(const Theme *theme, QWidget *host, Store *store, Collection *c, Co
         target->priority = *prio;
         target->rating = *rating;
         target->tags = *tags;
+        // A tag created here joins the collection's list.
+        for (const QString &t : *tags)
+            if (!Coll::hasTag(coll->tags, t)) coll->tags << t;
         target->addedMs = addedMs;
         const QString sid = coll->states.value(*stateIdx).id;
         if (fresh) {
@@ -691,8 +713,7 @@ void editItem(const Theme *theme, QWidget *host, Store *store, Collection *c, Co
         if (guard) guard->close();
     });
     for (QLineEdit *e : form->findChildren<QLineEdit *>())
-        if (e != newTag)
-            QObject::connect(e, &QLineEdit::returnPressed, save, &QToolButton::click);
+        QObject::connect(e, &QLineEdit::returnPressed, save, &QToolButton::click);
     if (noteBtn)
         QObject::connect(noteBtn, &QToolButton::clicked, ov, [=] {
             // The item has to exist before a note can point at it.
@@ -853,6 +874,33 @@ void editCollection(const Theme *theme, QWidget *host, Store *store, Collection 
     fv->addWidget(addField, 0, Qt::AlignLeft);
     col->addWidget(fieldsBox);
 
+    // Tags (1.3.12): the list items pick from. Renaming one here renames it on
+    // every item, and removing it takes it off them, on Guardar.
+    auto *tagsBox = new QWidget;
+    auto *tgv = new QVBoxLayout(tagsBox);
+    tgv->setContentsMargins(0, 0, 0, 0);
+    tgv->setSpacing(4);
+    tgv->addWidget(caption(L("Etiquetas")));
+    auto *tagRows = new QWidget;
+    auto *tagList = new QVBoxLayout(tagRows);
+    tagList->setContentsMargins(0, 0, 0, 0);
+    tagList->setSpacing(4);
+    tgv->addWidget(tagRows);
+    auto *addTagBtn = button("noticeAction", L("+ Etiqueta"));
+    tgv->addWidget(addTagBtn, 0, Qt::AlignLeft);
+    col->addWidget(tagsBox);
+    // Tags on items that the list lacks (one that came by sync) are listed too.
+    if (c) Coll::adoptTags(*draft, store->collectionItems());
+    // What each row was called when the form opened; empty for one added now.
+    auto tagOrigin = std::make_shared<QStringList>(draft->tags);
+    auto tagsRemoved = std::make_shared<QStringList>();
+    // How many items carry each tag, for the hint on its row.
+    QHash<QString, int> tagUse;
+    if (c)
+        for (const CollectionItem *i : store->collectionItems())
+            if (i->collection == c->id)
+                for (const QString &t : i->tags) ++tagUse[t.toLower()];
+
     // The yearly goal, for the wide mode's RETO.
     QLineEdit *goal = field(draft->goal > 0 ? QString::number(draft->goal) : QString(), true);
     goal->setValidator(new QIntValidator(0, 9999, goal));
@@ -987,6 +1035,45 @@ void editCollection(const Theme *theme, QWidget *host, Store *store, Collection 
         }
         customRows->setVisible(!draft->custom.isEmpty());
 
+        clear(tagList);
+        for (int i = 0; i < draft->tags.size(); ++i) {
+            auto *r = new QWidget;
+            auto *l = new QHBoxLayout(r);
+            l->setContentsMargins(0, 0, 0, 0);
+            l->setSpacing(4);
+            QLineEdit *e = field(draft->tags.at(i));
+            e->setPlaceholderText(L("Nombre de la etiqueta"));
+            QObject::connect(e, &QLineEdit::textEdited, e, [draft, i](const QString &t) {
+                if (i < draft->tags.size()) draft->tags[i] = t;
+            });
+            l->addWidget(e, 1);
+            const int uses = tagUse.value(tagOrigin->value(i).toLower());
+            if (uses > 0) {
+                auto *h = new QLabel(QString::number(uses));
+                h->setObjectName("meta");
+                h->setToolTip(uses == 1 ? L("En 1 elemento") : L("En %1 elementos").arg(uses));
+                l->addWidget(h);
+            }
+            auto *remove = new QToolButton;
+            remove->setIcon(paintIcon("close", QColor(Theme::muted()), 12));
+            remove->setFixedSize(22, 26);
+            remove->setCursor(Qt::PointingHandCursor);
+            remove->setFocusPolicy(Qt::TabFocus);
+            remove->setToolTip(uses > 0 ? L("Quitar etiqueta; sale de los elementos que la tienen")
+                                        : L("Quitar etiqueta"));
+            QObject::connect(remove, &QToolButton::clicked, remove, [draft, tagOrigin, tagsRemoved, i, rebuild] {
+                if (i >= draft->tags.size()) return;
+                const QString was = tagOrigin->value(i);
+                if (!was.isEmpty()) *tagsRemoved << was;
+                draft->tags.removeAt(i);
+                tagOrigin->removeAt(i);
+                (*rebuild)();
+            });
+            l->addWidget(remove);
+            tagList->addWidget(r);
+        }
+        tagRows->setVisible(!draft->tags.isEmpty());
+
         for (int i = 0; i < templateBtns.size(); ++i) setChosen(templateBtns.at(i), i == int(draft->kind));
         QTimer::singleShot(0, ov, [ov] { ov->relayout(); });
     };
@@ -997,10 +1084,12 @@ void editCollection(const Theme *theme, QWidget *host, Store *store, Collection 
             Collection *made = Collection::fromTemplate(t, QString());
             const QString id = draft->id;
             const QList<CollectionField> custom = draft->custom;
+            const QStringList tagList = draft->tags;
             *draft = *made;
             delete made;
             draft->id = id;
             draft->custom = custom;
+            draft->tags = tagList;   // the rows' origins stay valid
             // The name follows the template until it is typed.
             if (!*nameTouched)
                 name->setText(t == Collection::Books ? L("Biblioteca") : L(Collection::templateName(t)));
@@ -1018,6 +1107,17 @@ void editCollection(const Theme *theme, QWidget *host, Store *store, Collection 
         f.name = L("Campo");
         draft->custom.append(f);
         (*rebuild)();
+    });
+    QObject::connect(addTagBtn, &QToolButton::clicked, ov, [=] {
+        draft->tags.append(QString());
+        tagOrigin->append(QString());
+        (*rebuild)();
+        // The new row's field, to type its name at once.
+        QTimer::singleShot(0, ov, [tagList] {
+            if (QLayoutItem *it = tagList->itemAt(tagList->count() - 1))
+                if (QWidget *row = it->widget())
+                    if (auto *e = row->findChild<QLineEdit *>()) e->setFocus();
+        });
     });
 
     auto *content = new QWidget;
@@ -1059,6 +1159,33 @@ void editCollection(const Theme *theme, QWidget *host, Store *store, Collection 
             ov->relayout();
             return;
         }
+        // Tags: an existing one left without a name is a mistake, not a removal
+        // (the × is that); a new one left empty is dropped.
+        for (int i = 0; i < draft->tags.size(); ++i)
+            if (draft->tags.at(i).simplified().isEmpty() && !tagOrigin->value(i).isEmpty()) {
+                warn->setText(L("Cada etiqueta necesita un nombre."));
+                warn->show();
+                ov->relayout();
+                return;
+            }
+        // What happens to the items' tags: renamed, merged into one of the same
+        // name, or taken off.
+        QHash<QString, QString> remap;
+        QStringList kept;
+        for (int i = 0; i < draft->tags.size(); ++i) {
+            const QString now = draft->tags.at(i).simplified();
+            const QString was = tagOrigin->value(i);
+            if (now.isEmpty()) continue;
+            // Two with the same name are one: the first one's spelling.
+            QString as = now;
+            for (const QString &k : kept)
+                if (k.compare(now, Qt::CaseInsensitive) == 0) as = k;
+            if (!Coll::hasTag(kept, as)) kept << as;
+            if (!was.isEmpty() && was != as) remap[was.toLower()] = as;
+        }
+        for (const QString &r : std::as_const(*tagsRemoved))
+            if (!remap.contains(r.toLower()) && !Coll::hasTag(kept, r)) remap[r.toLower()] = QString();
+        draft->tags = kept;
         for (CollectionState &s : draft->states) s.name = s.name.simplified();
         for (int i = int(draft->custom.size()) - 1; i >= 0; --i)
             if (draft->custom.at(i).name.simplified().isEmpty()) draft->custom.removeAt(i);
@@ -1073,6 +1200,7 @@ void editCollection(const Theme *theme, QWidget *host, Store *store, Collection 
             target = new Collection(*draft);
             store->addCollection(target);
         } else {
+            Coll::remapTags(store->collectionItems(), target->id, remap);
             // Items in a state that went away move to the first one.
             const QString first = draft->firstState();
             for (CollectionItem *i : store->collectionItems())

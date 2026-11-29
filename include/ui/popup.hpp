@@ -58,6 +58,13 @@ public:
     /// Same with icons instead of text, all in one row (the area glyphs).
     void addIconChoice(const QStringList &iconKinds, const QStringList &tips, int chosen,
                        std::function<void(int)> action);
+    /// A search field over a list (1.3.12, the collections' tags): typing
+    /// filters @p options without case, and when nothing matches exactly the
+    /// last row offers @p createLabel (with %1 for the text) to make it. Enter
+    /// picks the first row; Down walks them. @p pick gets the option or the
+    /// new text. Without @p createLabel nothing can be created.
+    void addSearchList(const QString &placeholder, const QStringList &options,
+                       const QString &createLabel, std::function<void(const QString &)> pick);
     /// A loose paragraph, for what a menu must explain before offering anything.
     void addText(const QString &text);
     /// A name and a colour at once, for planner categories. Under the swatches,
