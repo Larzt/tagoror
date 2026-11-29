@@ -9,6 +9,7 @@
 #include <QSize>
 #include <QWidget>
 
+#include "core/desktop.hpp"
 #include "core/features.hpp"
 #include "core/store.hpp"
 #include "ui/theme.hpp"
@@ -314,7 +315,8 @@ private:
     /// there is no shadow margin and no dock: "–" minimises.
     void setAppMode(bool on);
     void applyAppModeChrome();      ///< Margins, shadow, frame and the "–" button.
-    bool appMode() const { return m_store.prefs().appMode; }
+    /// Under a tiling compositor it is always on (Desktop::tiling()).
+    bool appMode() const { return m_store.prefs().appMode || Desktop::tiling(); }
 
     // Parts of the app in use (core/features.hpp, 1.3.0).
     bool has(Features::Id f) const { return Features::enabled(m_store.prefs().featuresOff, f); }

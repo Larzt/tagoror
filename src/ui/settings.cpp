@@ -2,6 +2,7 @@
 
 #include "audio/recorder.hpp"
 #include "core/calendarsync.hpp"
+#include "core/desktop.hpp"
 #include "core/drivesync.hpp"
 #include "core/features.hpp"
 #include "core/folderbackend.hpp"
@@ -602,17 +603,20 @@ void SettingsView::addLanguage() {
 
 void SettingsView::addWindow() {
     beginGroup(L("VENTANA"), "window");
-    addToggle(L("Modo aplicación"),
-              m_store->prefs().appMode ? L("Ventana normal, en la barra de tareas")
-                                       : L("Widget sin marco en el escritorio"),
-              m_store->prefs().appMode, [this](bool on) { emit appModeToggled(on); });
+    // Under a tiling compositor there is no widget to go back to (Desktop::tiling()).
+    const bool appMode = m_store->prefs().appMode || Desktop::tiling();
+    if (!Desktop::tiling())
+        addToggle(L("Modo aplicación"),
+                  appMode ? L("Ventana normal, en la barra de tareas")
+                          : L("Widget sin marco en el escritorio"),
+                  appMode, [this](bool on) { emit appModeToggled(on); });
     addToggle(L("Siempre encima"),
-              m_store->prefs().onTop     ? L("Por encima de todo")
-              : m_store->prefs().appMode ? L("Como cualquier otra ventana")
-                                         : L("Pegada al escritorio"),
+              m_store->prefs().onTop ? L("Por encima de todo")
+              : appMode              ? L("Como cualquier otra ventana")
+                                     : L("Pegada al escritorio"),
               m_store->prefs().onTop, [this](bool on) { emit onTopToggled(on); });
     // The widget's thing: a normal window keeps whatever size it is given.
-    if (!m_store->prefs().appMode)
+    if (!appMode)
         addToggle(L("Tamaño por página"),
                   m_store->prefs().sizePerPage ? L("Cada página recuerda el suyo")
                                                : L("El mismo para todas"),

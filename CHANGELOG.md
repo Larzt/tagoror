@@ -4,6 +4,20 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.11] — 2026-11-29
+
+### Changed
+
+- **Tiling compositors (Hyprland, Sway, i3, niri, river): always a window.**
+  There is no desktop to stick the widget on, so Tagoror opens as an ordinary
+  window whatever *Modo aplicación* says (the preference is kept for regular
+  desktops). The header keeps only **close**, which sends it to the
+  background as Discord does: reminders and timers keep running, and the
+  tray icon or launching Tagoror again brings it back, even with no tray in
+  the bar. Minimise, maximise, the dock, the resize grips and the
+  *Modo aplicación* switch are gone there; **Ctrl+M** also sends it to the
+  background, and **Ctrl+Q** or *Salir de Tagoror* in "⋯" quits.
+
 ## [1.3.10] — 2026-11-09
 
 ### Changed

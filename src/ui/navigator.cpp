@@ -8,6 +8,7 @@
 #include <QStackedWidget>
 #include <QWidget>
 
+#include "core/desktop.hpp"
 #include "core/store.hpp"
 #include "ui/workarea.hpp"
 
@@ -65,12 +66,14 @@ QString Navigator::keyOf(const QWidget *page) const {
     return {};
 }
 
-int Navigator::shadowMargin() const { return m_store->prefs().appMode ? 0 : kShadowMargin; }
+int Navigator::shadowMargin() const {
+    return m_store->prefs().appMode || Desktop::tiling() ? 0 : kShadowMargin;
+}
 
 /// Widget only: an ordinary window keeps the size and place the user gives it,
 /// whatever page is open. The preference is kept for when it goes back.
 bool Navigator::sizePerPage() const {
-    return !m_store->prefs().appMode && m_store->prefs().sizePerPage;
+    return !m_store->prefs().appMode && !Desktop::tiling() && m_store->prefs().sizePerPage;
 }
 
 void Navigator::setSizePerPage(bool on) {
