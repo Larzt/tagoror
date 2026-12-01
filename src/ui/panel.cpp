@@ -3244,7 +3244,11 @@ void Panel::buildTray() {
 void Panel::buildTrayMenu() {
     if (!m_tray) return;
 
-    delete m_trayMenu;                 // rebuilt whole on a language change
+    // Rebuilt whole on a language or feature change. The old one goes only after
+    // the tray has the new one: over D-Bus, Qt hangs the menu's adaptor off the
+    // menu and frees it again in setContextMenu, so deleting it first crashed
+    // (segfault on startup, since applyFeatures rebuilds it right away).
+    QMenu *old = m_trayMenu;
     m_trayMenu = new QMenu(this);      // owned: it goes with the panel
 
     QAction *toggle = m_trayMenu->addAction(L("Mostrar"));
@@ -3337,6 +3341,7 @@ void Panel::buildTrayMenu() {
         for (QAction *a : {front, back, fold, app}) a->setVisible(false);
 
     m_tray->setContextMenu(m_trayMenu);
+    delete old;
 }
 
 void Panel::toggleFromTray() {

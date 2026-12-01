@@ -4,6 +4,17 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.13] — 2026-12-01
+
+### Fixed
+
+- **The tray icon no longer crashes Tagoror.** On desktops whose tray goes
+  through D-Bus (Waybar, Plasma, …) Tagoror closed with a segfault at startup,
+  when it rebuilt the tray menu: the old menu was deleted before the tray had
+  the new one. Without the tray icon, closing the window on Hyprland did send
+  it to the background, but nothing showed it was still there, so it looked
+  closed. Now the icon appears and closing leaves it in the tray.
+
 ## [1.3.12] — 2026-11-29
 
 ### Added
