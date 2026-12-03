@@ -165,6 +165,7 @@ const QHash<QString, QString> &table() {
         {"no se guarda nada", "nothing is being saved"},
         {"Error de sincronización", "Sync error"},
         {"Revisar", "Check"},
+        {"Descartar", "Dismiss"},
         {"Tagoror %1 disponible", "Tagoror %1 available"},
         {"Novedades en GitHub", "Release notes on GitHub"},
         // 1.0 sync: backends, engine, settings tabs.

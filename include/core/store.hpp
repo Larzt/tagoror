@@ -102,6 +102,8 @@ public:
         bool updateCheck = true;
         qint64 lastUpdateMs = 0;
         QString latestSeen;
+        /// The version whose notice was dismissed: it stays away until a newer one.
+        QString updateDismissed;
 
         /// Backup schedule: every N days (0 = manual only) at a given time. Stored
         /// in notes.json so it moves with the notes.

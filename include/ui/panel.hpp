@@ -430,6 +430,9 @@ private:
     SyncController *m_sync = nullptr;   ///< When to sync.
     DriveSync *m_drive = nullptr;       ///< m_sync's, for the settings and the calendar.
     QString m_latestUrl;              ///< Page of the latest release.
+    /// The sync error whose notice was dismissed; it stays away until a pass
+    /// succeeds or another error comes. Not saved: a restart shows it again.
+    QString m_syncDismissed;
     Theme m_theme;
     /// Brought to front from the tray: the widget is out of the desktop layer
     /// until sent back. Not saved, it does not survive a restart.

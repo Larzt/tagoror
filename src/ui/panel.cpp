@@ -3070,6 +3070,11 @@ void Panel::refreshNotices() {
         x.sub = m_undoSession["task"].toString();
         x.action = L("Deshacer");
         x.act = [this] { undoDeleteSession(); };
+        x.dismiss = [this] {
+            m_undoTimer->stop();
+            m_undoSession = QJsonObject();
+            refreshNotices();
+        };
         out << x;
     }
     if (!m_store.available()) {
@@ -3083,7 +3088,10 @@ void Panel::refreshNotices() {
         x.act = [this] { pollDataDir(); };
         out << x;
     }
-    if (m_sync && m_sync->engine()->state() == SyncEngine::Failed) {
+    // A pass that went through brings a dismissed error back for the next failure.
+    if (m_sync && m_sync->engine()->state() == SyncEngine::Idle) m_syncDismissed.clear();
+    if (m_sync && m_sync->engine()->state() == SyncEngine::Failed &&
+        m_sync->engine()->lastError() != m_syncDismissed) {
         AlertZone::Notice x;
         x.kind = AlertZone::Notice::Warn;
         x.icon = "cloud";
@@ -3094,9 +3102,14 @@ void Panel::refreshNotices() {
             m_settings->setTab(SettingsView::Sync);
             openPage(m_settings);
         };
+        x.dismiss = [this] {
+            if (!m_sync) return;
+            m_syncDismissed = m_sync->engine()->lastError();
+            refreshNotices();
+        };
         out << x;
     }
-    if (updateAvailable()) {
+    if (updateAvailable() && m_store.prefs().latestSeen != m_store.prefs().updateDismissed) {
         AlertZone::Notice x;
         x.kind = AlertZone::Notice::Info;
         x.icon = "download";
@@ -3104,6 +3117,11 @@ void Panel::refreshNotices() {
         x.sub = L("Novedades en GitHub");
         x.action = L("Ver");
         x.act = [this] { openLatestRelease(); };
+        x.dismiss = [this] {
+            m_store.prefs().updateDismissed = m_store.prefs().latestSeen;
+            save();
+            refreshNotices();
+        };
         out << x;
     }
     m_alertZone->setNotices(out);

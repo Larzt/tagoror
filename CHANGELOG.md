@@ -4,6 +4,17 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.14] — 2026-12-03
+
+### Added
+
+- **Notices can be dismissed.** The new version notice, the sync error and
+  *Session deleted* have a × next to their button. A dismissed version stays
+  away until a newer one is out; a dismissed sync error, until a sync goes
+  through or a different error comes (and on the next start). Alarms keep
+  *Stop*, and the missing data folder cannot be dismissed: nothing is saved
+  while it shows.
+
 ## [1.3.13] — 2026-12-03
 
 ### Fixed

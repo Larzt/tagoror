@@ -7,6 +7,7 @@
 
 #include "ui/theme.hpp"
 
+class QToolButton;
 class QVBoxLayout;
 
 /// The one place notices appear (1.0). It replaced three strips that came and
@@ -32,6 +33,9 @@ public:
         std::function<void()> act;
         QString second;   ///< Alarms only: Posponer.
         std::function<void()> secondAct;
+        /// Set: a × puts the notice away. Alarms have none (Detener is that), and
+        /// neither does what must not be missed (the data folder).
+        std::function<void()> dismiss;
     };
 
     explicit AlertZone(const Theme *theme, QWidget *parent = nullptr);
@@ -51,6 +55,7 @@ private:
     void rebuild();
     QWidget *buildTop(const Notice &n);
     QWidget *buildList();
+    QToolButton *dismissButton(const Notice &n);
 
     const Theme *m_theme;
     QList<Notice> m_notices;

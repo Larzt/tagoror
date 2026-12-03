@@ -501,6 +501,7 @@ void Store::save() {
     root["updateCheck"] = m_prefs.updateCheck;
     root["lastUpdate"] = m_prefs.lastUpdateMs;
     root["latestSeen"] = m_prefs.latestSeen;
+    root["updateDismissed"] = m_prefs.updateDismissed;
     root["backupEvery"] = m_prefs.backupEveryDays;
     root["backupAt"] = m_prefs.backupAt.toString("HH:mm");
     root["lastBackup"] = m_prefs.lastBackupMs;
@@ -1029,6 +1030,7 @@ bool Store::readObject(const QJsonObject &root) {
     if (root.contains("updateCheck")) m_prefs.updateCheck = root["updateCheck"].toBool();
     m_prefs.lastUpdateMs = qint64(root["lastUpdate"].toDouble());
     m_prefs.latestSeen = root["latestSeen"].toString();
+    m_prefs.updateDismissed = root["updateDismissed"].toString();
     if (root.contains("w") && root.contains("h"))
         m_prefs.windowSize = QSize(root["w"].toInt(), root["h"].toInt());
     if (root.contains("x") && root.contains("y")) {
