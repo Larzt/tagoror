@@ -73,6 +73,7 @@ signals:
     void alarmVolumeChanged(int percent);       ///< Live, while dragging.
     void alarmPreviewRequested();
     void onTopToggled(bool on);
+    void trayIconToggled(bool on);
     void appModeToggled(bool on);
     void sizePerPageToggled(bool on);
     void x11Toggled(bool on);

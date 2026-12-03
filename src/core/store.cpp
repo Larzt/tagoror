@@ -469,6 +469,7 @@ void Store::save() {
     }
     root["input"] = QString::fromLatin1(m_prefs.input);
     root["onTop"] = m_prefs.onTop;
+    root["trayIcon"] = m_prefs.trayIcon;
     root["appMode"] = m_prefs.appMode;
     root["sizePerPage"] = m_prefs.sizePerPage;
     QJsonObject pageSizes;
@@ -500,6 +501,7 @@ void Store::save() {
     root["updateCheck"] = m_prefs.updateCheck;
     root["lastUpdate"] = m_prefs.lastUpdateMs;
     root["latestSeen"] = m_prefs.latestSeen;
+    root["updateDismissed"] = m_prefs.updateDismissed;
     root["backupEvery"] = m_prefs.backupEveryDays;
     root["backupAt"] = m_prefs.backupAt.toString("HH:mm");
     root["lastBackup"] = m_prefs.lastBackupMs;
@@ -992,6 +994,8 @@ bool Store::readObject(const QJsonObject &root) {
     if (root.contains("opacity")) m_prefs.opacity = root["opacity"].toInt(96);
     if (root.contains("input")) m_prefs.input = root["input"].toString().toLatin1();
     m_prefs.onTop = root["onTop"].toBool();
+    // Older files: on, the default.
+    if (root.contains("trayIcon")) m_prefs.trayIcon = root["trayIcon"].toBool();
     m_prefs.appMode = root["appMode"].toBool();   // older files: widget mode
     // Older files: on, the default.
     if (root.contains("sizePerPage")) m_prefs.sizePerPage = root["sizePerPage"].toBool();
@@ -1026,6 +1030,7 @@ bool Store::readObject(const QJsonObject &root) {
     if (root.contains("updateCheck")) m_prefs.updateCheck = root["updateCheck"].toBool();
     m_prefs.lastUpdateMs = qint64(root["lastUpdate"].toDouble());
     m_prefs.latestSeen = root["latestSeen"].toString();
+    m_prefs.updateDismissed = root["updateDismissed"].toString();
     if (root.contains("w") && root.contains("h"))
         m_prefs.windowSize = QSize(root["w"].toInt(), root["h"].toInt());
     if (root.contains("x") && root.contains("y")) {

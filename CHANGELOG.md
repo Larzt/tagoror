@@ -4,16 +4,65 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.3.13] — 2026-12-01
+## [1.3.15] — 2026-12-03
+
+### Fixed
+
+- **Every tag can be reached.** The *+ Tag* list showed the first eight and
+  the rest only by typing; it now scrolls (wheel or arrows) through all of
+  them. The sidebar listed the eight most used and nothing else: the rest are
+  behind *N more*, and the one filtered by always shows. In the narrow layout,
+  with many tags the filter menu is a search over a scrolling list instead of
+  a menu taller than the screen.
+- **Picking tags.** The list stays open, so several can be added in a row,
+  and opens above *+ Tag* when there is no room below, instead of covering it
+  and running off the screen.
+- **Long tags no longer widen the item form.** Chips were laid in a grid of
+  three columns as wide as their longest tag, which pushed fields and buttons
+  out of the dialog; they now wrap by width, in the form and in the detail.
+- **Edit collection** used only the height its first draw needed, so the tag
+  list was seen through a slot; it now takes the room there is, the rows line
+  up whatever their count, and a new one scrolls into view.
+- A tag filter that leaves a tab empty says so ("Nothing here with this
+  filter", with *Remove the filter*) instead of "Nothing matches the search",
+  and the detail no longer shows the item the filter left out.
+- Tags with the same count are sorted alphabetically with accents in place
+  (*Épica* with the E's), and the collection name in the header is no longer
+  cut short ("Libra…").
+
+## [1.3.14] — 2026-12-03
+
+### Added
+
+- **Notices can be dismissed.** The new version notice, the sync error and
+  *Session deleted* have a × next to their button. A dismissed version stays
+  away until a newer one is out; a dismissed sync error, until a sync goes
+  through or a different error comes (and on the next start). Alarms keep
+  *Stop*, and the missing data folder cannot be dismissed: nothing is saved
+  while it shows.
+
+## [1.3.13] — 2026-12-03
 
 ### Fixed
 
 - **The tray icon no longer crashes Tagoror.** On desktops whose tray goes
   through D-Bus (Waybar, Plasma, …) Tagoror closed with a segfault at startup,
   when it rebuilt the tray menu: the old menu was deleted before the tray had
-  the new one. Without the tray icon, closing the window on Hyprland did send
-  it to the background, but nothing showed it was still there, so it looked
-  closed. Now the icon appears and closing leaves it in the tray.
+  the new one. Now the icon appears and closing leaves it in the tray.
+- **Opening Tagoror again brings it to the front on tiling compositors.** On
+  Hyprland, Sway and i3, opening it from the launcher, a bar button or the tray
+  while it was already open on another workspace did nothing: the compositor
+  ignores a window that asks for focus on its own. Tagoror now asks the
+  compositor to go to it, as Discord or Spotify do. Closing it still only sends
+  it to the background, and the tray icon there always brings it forward
+  instead of hiding it.
+
+### Added
+
+- **Settings → Window → Tray icon**, on by default. Off suits a bar with its
+  own Tagoror button, such as Waybar, so there are not two icons: on a tiling
+  compositor closing still sends it to the background, and elsewhere closing
+  quits, since there is no icon to come back from.
 
 ## [1.3.12] — 2026-11-29
 

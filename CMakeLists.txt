@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(tagoror VERSION 1.3.13 LANGUAGES CXX)
+project(tagoror VERSION 1.3.15 LANGUAGES CXX)
 
 # La versión que llega al binario (la que compara el aviso de actualizaciones)
 # y la que enseñan el .exe de Windows y su instalador. La CI la pisa con la de
@@ -49,6 +49,7 @@ add_executable(tagoror
     src/core/calendarsync.cpp
     src/core/tracking.cpp
     src/core/collection.cpp
+    src/core/desktop.cpp
     include/core/birthday.hpp
     include/core/drivesync.hpp
     include/core/synccontroller.hpp
@@ -126,6 +127,7 @@ add_executable(tagoror
     include/ui/workarea.hpp
     include/ui/dragwidgets.hpp
     include/ui/elidedlabel.hpp
+    include/ui/flowlayout.hpp
     include/ui/imagethumb.hpp
 
     src/audio/recorder.cpp

@@ -66,6 +66,8 @@ public:
     /// Called by a second instance through the socket: instead of opening another
     /// panel, this one is unfolded and raised.
     void bringToFront();
+    /// Whether there is a tray icon to come back from (--tray starts there).
+    bool hasTray() const { return m_tray; }
     /// After the window is shown (or not, with --tray): the first sync and update
     /// check, with the splash while they run.
     void startUp(bool visible);
@@ -297,6 +299,7 @@ private:
     /// when the window is hidden.
     /// @{
     void buildTray();
+    void setTrayIcon(bool on);      ///< Settings: show or remove the tray icon.
     void buildTrayMenu();           ///< Rebuilt wholesale on a language change.
     void toggleFromTray();
     /// Above every other window until sent back: the widget leaves the desktop
@@ -427,6 +430,9 @@ private:
     SyncController *m_sync = nullptr;   ///< When to sync.
     DriveSync *m_drive = nullptr;       ///< m_sync's, for the settings and the calendar.
     QString m_latestUrl;              ///< Page of the latest release.
+    /// The sync error whose notice was dismissed; it stays away until a pass
+    /// succeeds or another error comes. Not saved: a restart shows it again.
+    QString m_syncDismissed;
     Theme m_theme;
     /// Brought to front from the tray: the widget is out of the desktop layer
     /// until sent back. Not saved, it does not survive a restart.

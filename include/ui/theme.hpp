@@ -654,6 +654,10 @@ QToolButton#noticeAction {
     border-radius: 7px; padding: 4px 9px; font-size: 12px; font-weight: 500;
 }
 QToolButton#noticeAction:hover { background: %7; }
+QToolButton#noticeDismiss {
+    background: transparent; border: none; border-radius: 6px; padding: 0;
+}
+QToolButton#noticeDismiss:hover { background: %7; }
 /* Command palette (ui/palette.cpp): a raised dialog over the dimmed panel. */
 QWidget#paletteDialog {
     background: #1c1f26; border: 1px solid rgba(255,255,255,0.13); border-radius: 12px;

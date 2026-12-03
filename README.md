@@ -364,6 +364,20 @@
   taskbar and Alt+Tab. It keeps Tagoror's look instead of the system's title
   bar: the header moves it (double click maximises), its edges resize it, and
   minimise, maximise and close sit next to *⋯*.
+- **On a tiling compositor** (Hyprland, Sway, i3, niri, river) it is always a
+  window, and closing it sends it to the background, as Discord does; *⋯ → Quit*
+  or Ctrl+Q close it for good. Opening Tagoror again — from the launcher, the
+  tray or a bar button — brings the open one to the front, going to its
+  workspace if it is on another. A Waybar button only has to run it (and
+  **Settings → Window → Tray icon** off leaves that button as the only icon):
+
+  ```jsonc
+  "custom/tagoror": {
+      "format": "\uf249",
+      "tooltip-format": "Tagoror",
+      "on-click": "tagoror"
+  }
+  ```
 - **Each page keeps its own size**: make the planner or the settings bigger and
   the note list stays as it was. *Size per page* in settings turns it off, back
   to one size for everything. It is the widget's thing: in app mode the window

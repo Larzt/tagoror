@@ -111,7 +111,8 @@ AlertZone::AlertZone(const Theme *theme, QWidget *parent) : QWidget(parent), m_t
 void AlertZone::setNotices(const QList<Notice> &notices) {
     QString sig;
     for (const Notice &n : notices)
-        sig += QString::number(n.kind) + n.icon + n.title + '\x1f' + n.sub + n.action + n.second + '\x1e';
+        sig += QString::number(n.kind) + n.icon + n.title + '\x1f' + n.sub + n.action + n.second +
+               (n.dismiss ? 'x' : '-') + '\x1e';
     m_notices = notices;
     if (sig == m_signature) return;
     m_signature = sig;
@@ -183,6 +184,7 @@ QWidget *AlertZone::buildTop(const Notice &n) {
         connect(act, &QToolButton::clicked, this, [this, fn = n.act] { later(this, fn); });
         row->addWidget(act, 0, Qt::AlignVCenter);
     }
+    if (!alarm && n.dismiss) row->addWidget(dismissButton(n), 0, Qt::AlignVCenter);
     col->addLayout(row);
 
     if (alarm) {
@@ -229,7 +231,18 @@ QWidget *AlertZone::buildList() {
             connect(act, &QToolButton::clicked, this, [this, fn = n.act] { later(this, fn); });
             rl->addWidget(act, 0, Qt::AlignVCenter);
         }
+        if (n.kind != Notice::Alarm && n.dismiss) rl->addWidget(dismissButton(n), 0, Qt::AlignVCenter);
         col->addWidget(row);
     }
     return list;
+}
+
+QToolButton *AlertZone::dismissButton(const Notice &n) {
+    auto *b = button("noticeDismiss", QString());
+    b->setIcon(paintIcon("close", QColor(Theme::muted()), 12));
+    b->setIconSize(QSize(12, 12));
+    b->setFixedSize(24, 24);
+    b->setToolTip(L("Descartar"));
+    connect(b, &QToolButton::clicked, this, [this, fn = n.dismiss] { later(this, fn); });
+    return b;
 }

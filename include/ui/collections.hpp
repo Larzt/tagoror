@@ -132,6 +132,7 @@ private:
     QString metaFor(const Collection &c, const CollectionItem *item) const;
     /// "p. 212 / 496 · 43%" while in progress; empty otherwise.
     QString progressText(const Collection &c, const CollectionItem *item) const;
+    QString emptyText(const QString &nothingYet) const;
     /// The wide grid's width for tiles, and the columns that fit in it.
     int gridWidth() const;
     static int gridColumns(int width);
@@ -168,6 +169,7 @@ private:
     QString m_tab;              ///< State id; empty: Todos (wide only).
     QString m_search;
     QString m_tag;              ///< Wide mode's tag filter; empty: none.
+    bool m_allTags = false;     ///< The sidebar lists every tag, not the eight most used.
     QString m_selected;         ///< Item id shown in the wide detail.
     bool m_wide = false;
     bool m_grid = true;         ///< Wide centre: tiles or rows.

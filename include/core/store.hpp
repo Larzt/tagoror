@@ -44,6 +44,10 @@ public:
         bool hasWindowPos = false;
         QByteArray input;              ///< Microphone chosen in settings.
         bool onTop = false;            ///< Off by default: the widget lives on the desktop.
+        /// The icon in the system tray. Off, for a bar that has its own button
+        /// for Tagoror (Waybar): under a tiling compositor closing still sends
+        /// it to the background, elsewhere closing quits. Per machine.
+        bool trayIcon = true;
         /// App mode: an ordinary decorated window in the taskbar instead of the
         /// frameless desktop widget. Per machine.
         bool appMode = false;
@@ -98,6 +102,8 @@ public:
         bool updateCheck = true;
         qint64 lastUpdateMs = 0;
         QString latestSeen;
+        /// The version whose notice was dismissed: it stays away until a newer one.
+        QString updateDismissed;
 
         /// Backup schedule: every N days (0 = manual only) at a given time. Stored
         /// in notes.json so it moves with the notes.

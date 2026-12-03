@@ -62,9 +62,12 @@ public:
     /// filters @p options without case, and when nothing matches exactly the
     /// last row offers @p createLabel (with %1 for the text) to make it. Enter
     /// picks the first row; Down walks them. @p pick gets the option or the
-    /// new text. Without @p createLabel nothing can be created.
+    /// new text. Without @p createLabel nothing can be created. Past eight
+    /// rows the list scrolls. With @p stayOpen the popup stays after a pick,
+    /// which leaves the list, so several can be picked in a row.
     void addSearchList(const QString &placeholder, const QStringList &options,
-                       const QString &createLabel, std::function<void(const QString &)> pick);
+                       const QString &createLabel, std::function<void(const QString &)> pick,
+                       bool stayOpen = false);
     /// A loose paragraph, for what a menu must explain before offering anything.
     void addText(const QString &text);
     /// A name and a colour at once, for planner categories. Under the swatches,
@@ -103,8 +106,12 @@ private:
     /// @p minY limits the upward correction: the popup rather overflows the
     /// screen bottom than covers the widget that opened it.
     void place(const QPoint &globalTopLeft, int minY = INT_MIN);
+    /// Resized to its rows after they change (addSearchList's filter).
+    void fitToRows();
 
     Theme m_theme;
     QFrame *m_shell = nullptr;
     QVBoxLayout *m_col = nullptr;
+    /// Set by showBelow() when it opened above its anchor: where its bottom stays.
+    int m_bottomAt = INT_MIN;
 };
