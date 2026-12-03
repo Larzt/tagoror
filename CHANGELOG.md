@@ -4,6 +4,32 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.15] — 2026-12-03
+
+### Fixed
+
+- **Every tag can be reached.** The *+ Tag* list showed the first eight and
+  the rest only by typing; it now scrolls (wheel or arrows) through all of
+  them. The sidebar listed the eight most used and nothing else: the rest are
+  behind *N more*, and the one filtered by always shows. In the narrow layout,
+  with many tags the filter menu is a search over a scrolling list instead of
+  a menu taller than the screen.
+- **Picking tags.** The list stays open, so several can be added in a row,
+  and opens above *+ Tag* when there is no room below, instead of covering it
+  and running off the screen.
+- **Long tags no longer widen the item form.** Chips were laid in a grid of
+  three columns as wide as their longest tag, which pushed fields and buttons
+  out of the dialog; they now wrap by width, in the form and in the detail.
+- **Edit collection** used only the height its first draw needed, so the tag
+  list was seen through a slot; it now takes the room there is, the rows line
+  up whatever their count, and a new one scrolls into view.
+- A tag filter that leaves a tab empty says so ("Nothing here with this
+  filter", with *Remove the filter*) instead of "Nothing matches the search",
+  and the detail no longer shows the item the filter left out.
+- Tags with the same count are sorted alphabetically with accents in place
+  (*Épica* with the E's), and the collection name in the header is no longer
+  cut short ("Libra…").
+
 ## [1.3.14] — 2026-12-03
 
 ### Added

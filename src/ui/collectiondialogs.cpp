@@ -4,6 +4,7 @@
 #include "core/store.hpp"
 #include "ui/coverimage.hpp"
 #include "ui/elidedlabel.hpp"
+#include "ui/flowlayout.hpp"
 #include "ui/keynav.hpp"
 #include "ui/overlay.hpp"
 #include "ui/popup.hpp"
@@ -41,6 +42,15 @@ public:
     QSize sizeHint() const override {
         return widget() ? widget()->sizeHint() + QSize(2 * frameWidth(), 2 * frameWidth())
                         : QScrollArea::sizeHint();
+    }
+
+protected:
+    /// The form grows after it is shown (the collection's tag rows are built
+    /// then): its new size must reach the dialog, or it kept the first, short
+    /// one and the rows were seen through a slot (1.3.15).
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (watched == widget() && event->type() == QEvent::LayoutRequest) updateGeometry();
+        return QScrollArea::eventFilter(watched, event);
     }
 };
 
@@ -465,9 +475,7 @@ void editItem(const Theme *theme, QWidget *host, Store *store, Collection *c, Co
     tagCol->setSpacing(5);
     tagCol->addWidget(fieldLabel(L("Etiquetas")));
     auto *chips = new QWidget;
-    auto *chipGrid = new QGridLayout(chips);
-    chipGrid->setContentsMargins(0, 0, 0, 0);
-    chipGrid->setSpacing(5);
+    auto *chipGrid = new FlowLayout(chips);
     tagCol->addWidget(chips);
     auto *addTag = button("noticeAction", L("+ Etiqueta"));
     addTag->setToolTip(L("Elegir de la lista o crear una"));
@@ -475,7 +483,10 @@ void editItem(const Theme *theme, QWidget *host, Store *store, Collection *c, Co
     col->addWidget(tagBox);
     auto tags = std::make_shared<QStringList>(draft->tags);
     auto rebuildTags = std::make_shared<std::function<void()>>();
-    *rebuildTags = [chips, chipGrid, tags, rebuildTags] {
+    QPointer<Overlay> box(ov);
+    // Weak inside itself: each chip holds it, and a strong copy would be a cycle.
+    std::weak_ptr<std::function<void()>> weakRebuild = rebuildTags;
+    *rebuildTags = [chips, chipGrid, tags, weakRebuild, box] {
         while (QLayoutItem *it = chipGrid->takeAt(0)) {
             if (QWidget *w = it->widget()) {
                 w->hide();
@@ -487,14 +498,16 @@ void editItem(const Theme *theme, QWidget *host, Store *store, Collection *c, Co
             const QString tag = tags->at(i);
             auto *chip = button("trackChip", tag + "  ×");
             chip->setToolTip(L("Quitar «%1»").arg(tag));
-            QObject::connect(chip, &QToolButton::clicked, chips, [tags, tag, rebuildTags] {
+            QObject::connect(chip, &QToolButton::clicked, chips, [tags, tag, weakRebuild] {
                 tags->removeAll(tag);
-                (*rebuildTags)();
+                // After the click: rebuilding deletes the chip that was clicked.
+                if (auto again = weakRebuild.lock())
+                    QTimer::singleShot(0, [again] { (*again)(); });
             });
-            chipGrid->addWidget(chip, i / 3, i % 3, Qt::AlignLeft);
+            chipGrid->addWidget(chip);
         }
-        chipGrid->setColumnStretch(3, 1);
         chips->setVisible(!tags->isEmpty());
+        if (box) box->relayout();   // one row of chips more or less
     };
     (*rebuildTags)();
     QObject::connect(addTag, &QToolButton::clicked, addTag, [=] {
@@ -510,15 +523,14 @@ void editItem(const Theme *theme, QWidget *host, Store *store, Collection *c, Co
             menu->addText(L("Aún no hay etiquetas: escribe una para crearla. También se "
                             "gestionan en Editar colección."));
         QPointer<QToolButton> at(addTag);
-        QPointer<Overlay> box(ov);
+        // It stays open: a book usually takes several tags, one after another.
         menu->addSearchList(L("Buscar o crear…"), offered, L("Crear «%1»"),
-                            [at, box, tags, rebuildTags](const QString &picked) {
+                            [at, tags, rebuildTags](const QString &picked) {
             const QString t = picked.simplified();
             if (!at || t.isEmpty() || Coll::hasTag(*tags, t)) return;
             tags->append(t);
             (*rebuildTags)();
-            if (box) box->relayout();
-        });
+        }, true);
         menu->showBelow(addTag);
     });
 
@@ -1048,12 +1060,13 @@ void editCollection(const Theme *theme, QWidget *host, Store *store, Collection 
             });
             l->addWidget(e, 1);
             const int uses = tagUse.value(tagOrigin->value(i).toLower());
-            if (uses > 0) {
-                auto *h = new QLabel(QString::number(uses));
-                h->setObjectName("meta");
-                h->setToolTip(uses == 1 ? L("En 1 elemento") : L("En %1 elementos").arg(uses));
-                l->addWidget(h);
-            }
+            // Always there and one width: the fields line up whatever the count.
+            auto *h = new QLabel(uses > 0 ? QString::number(uses) : QString());
+            h->setObjectName("meta");
+            h->setFixedWidth(22);
+            h->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            if (uses > 0) h->setToolTip(uses == 1 ? L("En 1 elemento") : L("En %1 elementos").arg(uses));
+            l->addWidget(h);
             auto *remove = new QToolButton;
             remove->setIcon(paintIcon("close", QColor(Theme::muted()), 12));
             remove->setFixedSize(22, 26);
@@ -1116,7 +1129,15 @@ void editCollection(const Theme *theme, QWidget *host, Store *store, Collection 
         QTimer::singleShot(0, ov, [tagList] {
             if (QLayoutItem *it = tagList->itemAt(tagList->count() - 1))
                 if (QWidget *row = it->widget())
-                    if (auto *e = row->findChild<QLineEdit *>()) e->setFocus();
+                    if (auto *e = row->findChild<QLineEdit *>()) {
+                        e->setFocus();
+                        // Into view: with many tags the new row is below the fold.
+                        for (QWidget *w = e->parentWidget(); w; w = w->parentWidget())
+                            if (auto *scroll = qobject_cast<QScrollArea *>(w)) {
+                                scroll->ensureWidgetVisible(e);
+                                break;
+                            }
+                    }
         });
     });
 

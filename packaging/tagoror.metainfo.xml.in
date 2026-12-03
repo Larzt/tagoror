@@ -96,6 +96,13 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="1.3.15" date="2026-12-03">
+      <description>
+        <p>Collections: every tag can be reached, in the tag picker and in the
+           sidebar; several tags can be picked in a row; long tags no longer
+           widen the item form; and Edit collection uses the whole height.</p>
+      </description>
+    </release>
     <release version="1.3.14" date="2026-12-03">
       <description>
         <p>The new version notice and the sync error can be dismissed. A

@@ -13,6 +13,9 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QScrollBar>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -45,10 +48,24 @@ public:
     QSize sizeHint() const override {
         return QSize(kRowWidth, m_sub.isEmpty() ? 30 : 40);
     }
+    /// Never squeezed shorter: in addSearchList()'s scrolled list the rows
+    /// would be crushed into the visible height instead of scrolling.
+    QSize minimumSizeHint() const override { return QSize(24, sizeHint().height()); }
 
 protected:
     void enterEvent(QEnterEvent *) override { m_hover = true;  update(); }
     void leaveEvent(QEvent *) override      { m_hover = false; update(); }
+
+    /// Walked to with the arrows inside a scrolled list: it scrolls into view.
+    void focusInEvent(QFocusEvent *e) override {
+        QWidget::focusInEvent(e);
+        for (QWidget *w = parentWidget(); w; w = w->parentWidget())
+            if (auto *scroll = qobject_cast<QScrollArea *>(w)) {
+                scroll->ensureWidgetVisible(this, 0, 0);
+                break;
+            }
+        update();
+    }
 
     void mouseReleaseEvent(QMouseEvent *e) override {
         if (e->button() == Qt::LeftButton && rect().contains(e->position().toPoint()) && m_click)
@@ -114,6 +131,23 @@ private:
     QString m_hint;
     std::function<void()> m_click;
     bool m_hover = false;
+};
+
+/// The scrolled rows of addSearchList(). Up and Down are left to the popup,
+/// which walks the rows with them; a plain QScrollArea would take them to
+/// scroll and the focus would stay where it was.
+class RowScroll : public QScrollArea {
+public:
+    using QScrollArea::QScrollArea;
+
+protected:
+    void keyPressEvent(QKeyEvent *e) override {
+        if (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down) {
+            e->ignore();
+            return;
+        }
+        QScrollArea::keyPressEvent(e);
+    }
 };
 
 } // namespace
@@ -257,10 +291,12 @@ void Popup::addIconChoice(const QStringList &iconKinds, const QStringList &tips,
 }
 
 void Popup::addSearchList(const QString &placeholder, const QStringList &options,
-                          const QString &createLabel, std::function<void(const QString &)> pick) {
-    // Rows are capped rather than scrolled: a scroll area takes Up and Down for
-    // itself, and walking the rows with them is what a menu is for.
-    constexpr int kShown = 8;
+                          const QString &createLabel, std::function<void(const QString &)> pick,
+                          bool stayOpen) {
+    // Every match is listed; past this many rows they scroll (1.3.15: before,
+    // the ninth and later could only be reached by typing).
+    static constexpr int kShown = 8;
+    static constexpr int kRowStep = 30 + 1;   // PopupRow's height and the spacing
 
     auto *host = new QWidget;
     auto *l = new QHBoxLayout(host);
@@ -273,18 +309,53 @@ void Popup::addSearchList(const QString &placeholder, const QStringList &options
     l->addWidget(edit);
     m_col->addWidget(host);
 
+    auto *scroll = new RowScroll;
+    scroll->setObjectName("popupScroll");
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setFocusPolicy(Qt::NoFocus);
+    scroll->setFixedWidth(kRowWidth);
+    // Transparent over the shell, the theme's way (#scrollViewport, #listHost).
+    scroll->viewport()->setAutoFillBackground(false);
+    scroll->viewport()->setObjectName("scrollViewport");
     auto *list = new QWidget;
+    list->setObjectName("listHost");
     auto *rows = new QVBoxLayout(list);
     rows->setContentsMargins(0, 0, 0, 0);
     rows->setSpacing(1);
-    m_col->addWidget(list);
+    rows->setAlignment(Qt::AlignTop);
+    scroll->setWidget(list);
+    m_col->addWidget(scroll);
 
+    // Picked ones leave the list when it stays open.
+    auto left = std::make_shared<QStringList>(options);
     // What Enter picks: the first row shown.
     auto first = std::make_shared<std::function<void()>>();
-    const auto choose = [this, pick](const QString &value) {
-        run([value, pick] { if (pick) pick(value); });
+    auto rebuild = std::make_shared<std::function<void()>>();
+    const auto choose = [this, pick, stayOpen, left, edit, rebuild, scroll](const QString &value) {
+        if (!stayOpen) {
+            run([value, pick] { if (pick) pick(value); });
+            return;
+        }
+        // After the click: the rebuild deletes the row that was clicked.
+        QTimer::singleShot(0, this, [value, pick, left, edit, rebuild, scroll] {
+            if (pick) pick(value);
+            left->removeIf([&value](const QString &o) {
+                return o.compare(value, Qt::CaseInsensitive) == 0;
+            });
+            if (edit->text().isEmpty()) {
+                // Picking down the list leaves it where it was, not back at the top.
+                const int at = scroll->verticalScrollBar()->value();
+                (*rebuild)();
+                QTimer::singleShot(0, scroll, [scroll, at] { scroll->verticalScrollBar()->setValue(at); });
+            } else {
+                edit->clear();             // rebuilds through textChanged
+            }
+            edit->setFocus();
+        });
     };
-    const auto rebuild = [this, rows, edit, options, createLabel, first, choose] {
+    *rebuild = [this, rows, edit, left, createLabel, first, choose, scroll, list] {
         while (QLayoutItem *it = rows->takeAt(0)) {
             if (QWidget *w = it->widget()) {
                 w->hide();
@@ -297,7 +368,7 @@ void Popup::addSearchList(const QString &placeholder, const QStringList &options
         // The exact match first, then the rest in their order.
         QStringList found;
         bool exact = false;
-        for (const QString &o : options) {
+        for (const QString &o : std::as_const(*left)) {
             if (!text.isEmpty() && !o.contains(text, Qt::CaseInsensitive)) continue;
             if (o.compare(text, Qt::CaseInsensitive) == 0) {
                 exact = true;
@@ -307,28 +378,30 @@ void Popup::addSearchList(const QString &placeholder, const QStringList &options
             }
         }
         const QColor muted(Theme::muted());
-        for (int i = 0; i < found.size() && i < kShown; ++i) {
+        for (int i = 0; i < found.size(); ++i) {
             const QString o = found.at(i);
             rows->addWidget(new PopupRow(paintIcon("tag", muted), o, QString(),
                                          [choose, o] { choose(o); }));
             if (i == 0) *first = [choose, o] { choose(o); };
         }
-        if (found.size() > kShown) {
-            auto *more = new QLabel(L("%1 más · escribe para filtrar").arg(found.size() - kShown));
-            more->setObjectName("popupText");
-            more->setContentsMargins(10, 2, 10, 4);
-            rows->addWidget(more);
-        }
+        int count = int(found.size());
         if (!text.isEmpty() && !exact && !createLabel.isEmpty()) {
             rows->addWidget(new PopupRow(paintIcon("plus", m_theme.accent), createLabel.arg(text),
                                          QString(), [choose, text] { choose(text); }));
             if (!*first) *first = [choose, text] { choose(text); };
+            ++count;
         }
-        // The popup follows its rows: shorter as they are filtered out.
-        if (isVisible()) QTimer::singleShot(0, this, [this] { adjustSize(); });
+        // The popup follows its rows: shorter as they are filtered out, never
+        // taller than kShown of them.
+        const int shown = qMin(count, kShown);
+        scroll->setFixedHeight(shown > 0 ? shown * kRowStep - 1 : 0);
+        scroll->setVisible(shown > 0);
+        scroll->verticalScrollBar()->setValue(0);
+        list->adjustSize();
+        if (isVisible()) QTimer::singleShot(0, this, [this] { fitToRows(); });
     };
-    rebuild();
-    QObject::connect(edit, &QLineEdit::textChanged, this, rebuild);
+    (*rebuild)();
+    QObject::connect(edit, &QLineEdit::textChanged, this, [rebuild] { (*rebuild)(); });
     QObject::connect(edit, &QLineEdit::returnPressed, this, [first] {
         if (*first) (*first)();
     });
@@ -572,8 +645,31 @@ void Popup::showUnder(QWidget *anchor) {
     place(below - QPoint(kShadowMargin, 0) + QPoint(0, -kShadowMargin + 6));
 }
 
+void Popup::fitToRows() {
+    adjustSize();
+    // Opened above its anchor, it shrinks towards it, not away.
+    if (m_bottomAt != INT_MIN) move(x(), m_bottomAt - height());
+}
+
 void Popup::showBelow(QWidget *anchor) {
     adjustSize();
+    // Where there is no room below, above instead, its bottom at the anchor
+    // (1.3.15): clamped to the screen it used to cover the button that opened
+    // it, and a long list ran off the bottom anyway.
+    const QRect a(anchor->mapToGlobal(QPoint(0, 0)), anchor->size());
+    QScreen *screen = QGuiApplication::screenAt(a.center());
+    if (!screen) screen = QGuiApplication::primaryScreen();
+    if (screen) {
+        const QRect area = screen->availableGeometry();
+        const int frame = height() - 2 * kShadowMargin;   // what is seen of it
+        const bool fitsBelow = a.bottom() + 8 + frame <= area.bottom();
+        const bool fitsAbove = a.top() - 4 - frame >= area.top();
+        if (!fitsBelow && fitsAbove) {
+            m_bottomAt = a.top() - 4 + kShadowMargin;
+            place(QPoint(a.left() - kShadowMargin, m_bottomAt - height()));
+            return;
+        }
+    }
     const QPoint below = anchor->mapToGlobal(QPoint(0, anchor->height() + 2));
     const QPoint at = below - QPoint(kShadowMargin, 0) + QPoint(0, -kShadowMargin + 6);
     place(at, at.y());

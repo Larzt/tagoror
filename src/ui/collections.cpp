@@ -4,6 +4,7 @@
 #include "core/store.hpp"
 #include "ui/coverimage.hpp"
 #include "ui/elidedlabel.hpp"
+#include "ui/flowlayout.hpp"
 #include "ui/keynav.hpp"
 #include "ui/popup.hpp"
 
@@ -643,7 +644,8 @@ QSize CollectionSwitch::sizeHint() const {
     QFont f = font();
     f.setPixelSize(13);
     f.setWeight(QFont::DemiBold);
-    return QSize(6 + 16 + 6 + QFontMetrics(f).horizontalAdvance(text()) + 6 + 12 + 6, 28);
+    // +2: elidedText() cut a name given exactly its advance ("Libra…").
+    return QSize(6 + 16 + 6 + QFontMetrics(f).horizontalAdvance(text()) + 2 + 6 + 12 + 6, 28);
 }
 
 QSize CollectionSwitch::minimumSizeHint() const { return QSize(6 + 16 + 6 + 24 + 6 + 12 + 6, 28); }
@@ -663,7 +665,7 @@ void CollectionSwitch::paintEvent(QPaintEvent *) {
     QFont f = font();
     f.setPixelSize(13);
     f.setWeight(QFont::DemiBold);
-    const int textW = qMin(QFontMetrics(f).horizontalAdvance(text()), width() - (6 + 16 + 6 + 6 + 12 + 6));
+    const int textW = qMin(QFontMetrics(f).horizontalAdvance(text()) + 2, width() - (6 + 16 + 6 + 6 + 12 + 6));
     const QRect content(0, 0, qMin(width(), 6 + 16 + 6 + textW + 6 + 12 + 6), height());
     if (m_hover || isDown() || keynav::showsFocus(this)) {
         p.setPen(keynav::showsFocus(this) ? QPen(m_theme->accent, 1) : QPen(Qt::NoPen));
@@ -1259,8 +1261,7 @@ void CollectionsView::fillList(QVBoxLayout *col, const Collection &c, const QStr
     }
     col->addWidget(sectionRow(caption, total));
     if (items.isEmpty()) {
-        auto *none = new QLabel(m_search.isEmpty() && !filtering() ? L("Nada por aquí todavía.")
-                                                                       : L("Nada coincide con la búsqueda."));
+        auto *none = new QLabel(emptyText(L("Nada por aquí todavía.")));
         none->setObjectName("popupText");
         none->setContentsMargins(6, 4, 6, 4);
         col->addWidget(none);
@@ -1294,7 +1295,7 @@ void CollectionsView::fillInProgress(QVBoxLayout *col, const Collection &c, cons
         v->setContentsMargins(16, 24, 16, 18);
         v->setSpacing(6);
         const bool filtered = !m_search.isEmpty() || filtering();
-        auto *title = new QLabel(!filtered ? L("Nada en curso") : L("Nada coincide con la búsqueda."));
+        auto *title = new QLabel(emptyText(L("Nada en curso")));
         title->setObjectName("trackEmptyTitle");
         title->setAlignment(Qt::AlignCenter);
         v->addWidget(title);
@@ -1493,8 +1494,7 @@ void CollectionsView::fillFinished(QVBoxLayout *col, const Collection &c, const 
     else caption = L("Por fecha de fin");
     col->addWidget(sectionRow(caption, nullptr));
     if (items.isEmpty()) {
-        auto *none = new QLabel(m_search.isEmpty() && !filtering() ? L("Nada terminado todavía.")
-                                                                       : L("Nada coincide con la búsqueda."));
+        auto *none = new QLabel(emptyText(L("Nada terminado todavía.")));
         none->setObjectName("popupText");
         none->setContentsMargins(6, 4, 6, 4);
         col->addWidget(none);
@@ -1540,7 +1540,8 @@ QList<QPair<QString, int>> CollectionsView::tagCounts(const Collection &c) const
     QList<QPair<QString, int>> out;
     for (auto it = counts.cbegin(); it != counts.cend(); ++it) out.append({it.key(), it.value()});
     std::sort(out.begin(), out.end(), [](const QPair<QString, int> &a, const QPair<QString, int> &b) {
-        return a.second != b.second ? a.second > b.second : a.first < b.first;
+        return a.second != b.second ? a.second > b.second
+                                    : QString::localeAwareCompare(a.first, b.first) < 0;
     });
     return out;
 }
@@ -1618,6 +1619,22 @@ void CollectionsView::openTagMenu(QWidget *anchor) {
     menu->addShortcutItem(m_tag.isEmpty() ? "check" : "", L("Todas"), QString(), [self] {
         if (self) self->setTag(QString());
     });
+    // Many tags: a search over a list that scrolls, not a menu taller than the
+    // screen (1.3.15).
+    if (tags.size() > 8) {
+        if (!m_tag.isEmpty())
+            menu->addShortcutItem("check", m_tag, QString(), [self] {
+                if (self) self->setTag(QString());   // a click on it unfilters
+            });
+        QStringList names;
+        for (const auto &[tag, count] : tags)
+            if (tag != m_tag) names << tag;
+        menu->addSearchList(L("Buscar etiqueta…"), names, QString(), [self](const QString &t) {
+            if (self) self->setTag(t);
+        });
+        menu->showUnder(anchor);
+        return;
+    }
     for (const auto &[tag, count] : tags) {
         const QString t = tag;
         menu->addShortcutItem(t == m_tag ? "check" : "", t, QString::number(count), [self, t] {
@@ -1859,14 +1876,34 @@ void CollectionsView::refreshSide() {
     if (!counts.isEmpty()) {
         QStringList tags = counts.keys();
         std::sort(tags.begin(), tags.end(), [&counts](const QString &a, const QString &b) {
-            return counts.value(a) != counts.value(b) ? counts.value(a) > counts.value(b) : a < b;
+            // Ties alphabetically as a reader expects: Épica with the E's.
+            return counts.value(a) != counts.value(b) ? counts.value(a) > counts.value(b)
+                                                      : QString::localeAwareCompare(a, b) < 0;
         });
         auto *head = section(L("Etiquetas"));
         head->setContentsMargins(0, 12, 0, 0);
         m_sideLayout->addWidget(head);
         static const QColor dots[] = {QColor(), kAmber, QColor(Theme::muted()), QColor("#4fc99a"),
                                       QColor("#b98cff"), QColor("#ff7a6b")};
-        for (int i = 0; i < tags.size() && i < 8; ++i) {
+        // The eight most used, and the rest behind "N más" (1.3.15: before, the
+        // rest were not there at all). The one filtered by is always shown.
+        constexpr int kFew = 8;
+        const bool folded = !m_allTags && tags.size() > kFew + 1;
+        coll::SideRow *more = nullptr;
+        if (folded) {
+            const int chosen = int(tags.indexOf(m_tag));
+            const int hidden = int(tags.size()) - kFew;
+            tags = tags.mid(0, kFew) + (chosen >= kFew ? QStringList{m_tag} : QStringList());
+            more = new coll::SideRow(L("%1 más").arg(hidden - (chosen >= kFew ? 1 : 0)), QString());
+            more->setMark(paintIcon("chevronDown", QColor(Theme::muted()), 14).pixmap(14, 14));
+            more->setMuted();
+            more->setToolTip(L("Ver todas las etiquetas"));
+            connect(more, &QToolButton::clicked, this, [this] {
+                m_allTags = true;
+                QTimer::singleShot(0, this, [this] { refreshSide(); });
+            });
+        }
+        for (int i = 0; i < tags.size(); ++i) {
             const QString tag = tags.at(i);
             auto *r = new coll::SideRow(tag, QString::number(counts.value(tag)));
             QPixmap dot(16, 16);
@@ -1882,6 +1919,18 @@ void CollectionsView::refreshSide() {
             r->setToolTip(tag == m_tag ? L("Quitar el filtro") : L("Ver solo «%1»").arg(tag));
             connect(r, &QToolButton::clicked, this, [this, tag] { setTag(m_tag == tag ? QString() : tag); });
             m_sideLayout->addWidget(r);
+        }
+        if (more) {
+            m_sideLayout->addWidget(more);
+        } else if (m_allTags && counts.size() > kFew + 1) {
+            auto *less = new coll::SideRow(L("Mostrar menos"), QString());
+            less->setMark(paintIcon("chevronUp", QColor(Theme::muted()), 14).pixmap(14, 14));
+            less->setMuted();
+            connect(less, &QToolButton::clicked, this, [this] {
+                m_allTags = false;
+                QTimer::singleShot(0, this, [this] { refreshSide(); });
+            });
+            m_sideLayout->addWidget(less);
         }
     }
     // PÁGINAS: the length bands, for books; a click filters, again unfilters.
@@ -1995,6 +2044,15 @@ int CollectionsView::gridColumns(int width) {
     return qBound(1, (width + 8) / (110 + 8), 8);
 }
 
+/// What an empty list says: @p nothingYet when nothing hides anything, else
+/// why it is empty — the search, or the filters (1.3.15: a tag filter also
+/// said "nothing matches the search").
+QString CollectionsView::emptyText(const QString &nothingYet) const {
+    if (!m_search.isEmpty()) return L("Nada coincide con la búsqueda.");
+    if (filtering()) return L("Nada aquí con este filtro.");
+    return nothingYet;
+}
+
 /// "p. 212 / 496 · 43%", "ep. 3", or nothing: how far along something in
 /// progress is, for the rows and tiles of the wide mode.
 QString CollectionsView::progressText(const Collection &c, const CollectionItem *item) const {
@@ -2011,11 +2069,22 @@ QString CollectionsView::progressText(const Collection &c, const CollectionItem 
 /// The centre: tiles in as many columns as fit, or the rows.
 void CollectionsView::fillGrid(QVBoxLayout *col, const Collection &c, const QList<CollectionItem *> &items) {
     if (items.isEmpty()) {
-        auto *none = new QLabel(m_search.isEmpty() && !filtering() ? L("Nada por aquí todavía.")
-                                                                       : L("Nada coincide con la búsqueda."));
+        // Nothing shown, nothing in the detail either: it kept the last item,
+        // which the filter had just left out (1.3.15).
+        m_selected.clear();
+        auto *none = new QLabel(emptyText(L("Nada por aquí todavía.")));
         none->setObjectName("popupText");
         none->setContentsMargins(6, 4, 6, 4);
         col->addWidget(none);
+        // The way out, here: the sidebar row that filters may be scrolled away.
+        if (m_search.isEmpty() && filtering()) {
+            auto *clear = textButton("noticeAction", L("Quitar el filtro"));
+            connect(clear, &QToolButton::clicked, this, [this] {
+                m_length = Coll::AnyLength;
+                setTag(QString());
+            });
+            col->addWidget(clear, 0, Qt::AlignLeft);
+        }
         return;
     }
     if (m_selected.isEmpty() || !std::any_of(items.begin(), items.end(),
@@ -2195,17 +2264,14 @@ void CollectionsView::refreshDetail() {
 
     if (!item->tags.isEmpty()) {
         auto *tagBox = new QWidget;
-        auto *tg = new QGridLayout(tagBox);
-        tg->setContentsMargins(0, 0, 0, 0);
-        tg->setSpacing(5);
+        auto *tg = new FlowLayout(tagBox);
         for (int i = 0; i < item->tags.size(); ++i) {
             const QString tag = item->tags.at(i);
             auto *chip = textButton("trackChip", tag);
             chip->setToolTip(L("Ver solo «%1»").arg(tag));
             connect(chip, &QToolButton::clicked, this, [this, tag] { setTag(tag); });
-            tg->addWidget(chip, i / 2, i % 2, Qt::AlignLeft);
+            tg->addWidget(chip);
         }
-        tg->setColumnStretch(2, 1);
         m_detail->addWidget(tagBox);
     }
 
