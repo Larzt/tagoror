@@ -469,6 +469,7 @@ void Store::save() {
     }
     root["input"] = QString::fromLatin1(m_prefs.input);
     root["onTop"] = m_prefs.onTop;
+    root["trayIcon"] = m_prefs.trayIcon;
     root["appMode"] = m_prefs.appMode;
     root["sizePerPage"] = m_prefs.sizePerPage;
     QJsonObject pageSizes;
@@ -992,6 +993,8 @@ bool Store::readObject(const QJsonObject &root) {
     if (root.contains("opacity")) m_prefs.opacity = root["opacity"].toInt(96);
     if (root.contains("input")) m_prefs.input = root["input"].toString().toLatin1();
     m_prefs.onTop = root["onTop"].toBool();
+    // Older files: on, the default.
+    if (root.contains("trayIcon")) m_prefs.trayIcon = root["trayIcon"].toBool();
     m_prefs.appMode = root["appMode"].toBool();   // older files: widget mode
     // Older files: on, the default.
     if (root.contains("sizePerPage")) m_prefs.sizePerPage = root["sizePerPage"].toBool();

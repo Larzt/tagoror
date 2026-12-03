@@ -33,6 +33,7 @@
 #include <QSettings>
 #include <QSlider>
 #include <QStyle>
+#include <QSystemTrayIcon>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -615,6 +616,13 @@ void SettingsView::addWindow() {
               : appMode              ? L("Como cualquier otra ventana")
                                      : L("Pegada al escritorio"),
               m_store->prefs().onTop, [this](bool on) { emit onTopToggled(on); });
+    // Where closing leaves it, which is what the icon changes (Panel::closeEvent).
+    if (QSystemTrayIcon::isSystemTrayAvailable())
+        addToggle(L("Icono en la bandeja"),
+                  m_store->prefs().trayIcon ? L("Cerrar la deja en la bandeja")
+                  : Desktop::tiling()       ? L("Cerrar la deja en segundo plano")
+                                            : L("Cerrar sale de Tagoror"),
+                  m_store->prefs().trayIcon, [this](bool on) { emit trayIconToggled(on); });
     // The widget's thing: a normal window keeps whatever size it is given.
     if (!appMode)
         addToggle(L("Tamaño por página"),

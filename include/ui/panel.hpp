@@ -66,6 +66,8 @@ public:
     /// Called by a second instance through the socket: instead of opening another
     /// panel, this one is unfolded and raised.
     void bringToFront();
+    /// Whether there is a tray icon to come back from (--tray starts there).
+    bool hasTray() const { return m_tray; }
     /// After the window is shown (or not, with --tray): the first sync and update
     /// check, with the splash while they run.
     void startUp(bool visible);
@@ -297,6 +299,7 @@ private:
     /// when the window is hidden.
     /// @{
     void buildTray();
+    void setTrayIcon(bool on);      ///< Settings: show or remove the tray icon.
     void buildTrayMenu();           ///< Rebuilt wholesale on a language change.
     void toggleFromTray();
     /// Above every other window until sent back: the widget leaves the desktop

@@ -36,4 +36,15 @@ inline bool tiling() {
     return on;
 }
 
+/// Asks a tiling compositor to focus the window of process @p pid, switching to
+/// its workspace if it is on another one (what clicking a launcher should do
+/// when the app is already open). Qt's activateWindow() is not enough there:
+/// Hyprland ignores an XWayland window that asks for focus (misc:focus_on_activate
+/// is off by default) and Sway/i3 only mark it urgent.
+///
+/// Hyprland through its socket, Sway and i3 through their own command. False
+/// when there is no compositor to ask or it found no such window (a Flatpak
+/// sees another pid), so the caller can fall back to remapping the window.
+bool focusWindow(qint64 pid);
+
 }  // namespace Desktop

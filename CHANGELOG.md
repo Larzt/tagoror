@@ -4,16 +4,28 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.3.13] — 2026-12-01
+## [1.3.13] — 2026-12-03
 
 ### Fixed
 
 - **The tray icon no longer crashes Tagoror.** On desktops whose tray goes
   through D-Bus (Waybar, Plasma, …) Tagoror closed with a segfault at startup,
   when it rebuilt the tray menu: the old menu was deleted before the tray had
-  the new one. Without the tray icon, closing the window on Hyprland did send
-  it to the background, but nothing showed it was still there, so it looked
-  closed. Now the icon appears and closing leaves it in the tray.
+  the new one. Now the icon appears and closing leaves it in the tray.
+- **Opening Tagoror again brings it to the front on tiling compositors.** On
+  Hyprland, Sway and i3, opening it from the launcher, a bar button or the tray
+  while it was already open on another workspace did nothing: the compositor
+  ignores a window that asks for focus on its own. Tagoror now asks the
+  compositor to go to it, as Discord or Spotify do. Closing it still only sends
+  it to the background, and the tray icon there always brings it forward
+  instead of hiding it.
+
+### Added
+
+- **Settings → Window → Tray icon**, on by default. Off suits a bar with its
+  own Tagoror button, such as Waybar, so there are not two icons: on a tiling
+  compositor closing still sends it to the background, and elsewhere closing
+  quits, since there is no icon to come back from.
 
 ## [1.3.12] — 2026-11-29
 

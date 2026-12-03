@@ -3,7 +3,6 @@
 #include <QFontDatabase>
 #include <QIcon>
 #include <QLocalServer>
-#include <QSystemTrayIcon>
 #include <QLocalSocket>
 #include <QLockFile>
 #include <QSettings>
@@ -125,7 +124,7 @@ int main(int argc, char *argv[]) {
 
     // `--tray` starts hidden in the tray (for autostart), when there is one to
     // come back from; otherwise the window would be nowhere.
-    const bool toTray = app.arguments().contains("--tray") && QSystemTrayIcon::isSystemTrayAvailable();
+    const bool toTray = app.arguments().contains("--tray") && panel.hasTray();
     if (!toTray) panel.show();
     panel.startUp(!toTray);
     return app.exec();

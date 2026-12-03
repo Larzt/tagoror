@@ -836,6 +836,7 @@ QWidget *Panel::buildBody() {
             [this] { m_alerts->alarm()->preview(); });
     connect(m_settings, &SettingsView::appModeToggled, this, &Panel::setAppMode);
     connect(m_settings, &SettingsView::onTopToggled, this, &Panel::setOnTop);
+    connect(m_settings, &SettingsView::trayIconToggled, this, &Panel::setTrayIcon);
     connect(m_settings, &SettingsView::sizePerPageToggled, this, [this](bool on) {
         m_nav->setSizePerPage(on);
         refreshSettings();
@@ -1544,12 +1545,24 @@ void Panel::bringToFront() {
 }
 
 void Panel::showRestored() {
+    const bool wasShown = isVisible() && !isMinimized();
     // Minimised still counts as "visible" to Qt; the state must be cleared or
     // show() does not bring it back from the taskbar.
     setWindowState(windowState() & ~Qt::WindowMinimized);
     show();
     raise();
     activateWindow();
+
+    // Coming back from the background, a tiling compositor maps it on the
+    // workspace in view and focuses it. Already open (on another workspace, or
+    // just not focused), activateWindow() does nothing there: the compositor is
+    // asked to go to it, as a launcher click does with Discord or Spotify. If it
+    // cannot be asked, the window is mapped again, which also brings it here.
+    if (wasShown && Desktop::tiling() &&
+        !Desktop::focusWindow(QCoreApplication::applicationPid())) {
+        hide();
+        show();
+    }
 }
 
 void Panel::setAppMode(bool on) {
@@ -3224,7 +3237,7 @@ void Panel::openAbout(QWidget *anchor) {
 }
 
 void Panel::buildTray() {
-    if (!QSystemTrayIcon::isSystemTrayAvailable()) return;
+    if (m_tray || !m_store.prefs().trayIcon || !QSystemTrayIcon::isSystemTrayAvailable()) return;
 
     m_tray = new QSystemTrayIcon(qApp->windowIcon(), this);
     buildTrayMenu();
@@ -3345,6 +3358,14 @@ void Panel::buildTrayMenu() {
 }
 
 void Panel::toggleFromTray() {
+    // Under a tiling compositor the click always brings it forward, as Discord's
+    // does: open on another workspace it would otherwise be hidden unseen, and
+    // under XWayland Qt cannot tell (it still believes it has the focus). There
+    // the close button sends it to the background.
+    if (Desktop::tiling()) {
+        bringToFront();
+        return;
+    }
     // Minimised counts as hidden: the click brings it back.
     if (isVisible() && !isMinimized()) {
         hide();
@@ -3420,6 +3441,22 @@ void Panel::applyWindowFlags() {
     const bool wasVisible = isVisible();
     setWindowFlags(flags);
     if (wasVisible) show();   // setWindowFlags() hides the window
+}
+
+void Panel::setTrayIcon(bool on) {
+    m_store.prefs().trayIcon = on;
+    if (on) {
+        buildTray();
+    } else if (m_tray) {
+        // The icon before its menu: over D-Bus the menu's adaptor is still the
+        // tray's until then (see buildTrayMenu).
+        delete m_tray;
+        m_tray = nullptr;
+        delete m_trayMenu;
+        m_trayMenu = nullptr;
+    }
+    refreshSettings();
+    save();
 }
 
 void Panel::setOnTop(bool on) {

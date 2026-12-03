@@ -49,6 +49,7 @@ add_executable(tagoror
     src/core/calendarsync.cpp
     src/core/tracking.cpp
     src/core/collection.cpp
+    src/core/desktop.cpp
     include/core/birthday.hpp
     include/core/drivesync.hpp
     include/core/synccontroller.hpp

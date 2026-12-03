@@ -44,6 +44,10 @@ public:
         bool hasWindowPos = false;
         QByteArray input;              ///< Microphone chosen in settings.
         bool onTop = false;            ///< Off by default: the widget lives on the desktop.
+        /// The icon in the system tray. Off, for a bar that has its own button
+        /// for Tagoror (Waybar): under a tiling compositor closing still sends
+        /// it to the background, elsewhere closing quits. Per machine.
+        bool trayIcon = true;
         /// App mode: an ordinary decorated window in the taskbar instead of the
         /// frameless desktop widget. Per machine.
         bool appMode = false;
