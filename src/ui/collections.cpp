@@ -224,6 +224,75 @@ private:
     QColor m_on;
 };
 
+/// 1.3.17: the rating's three stones, clicked right in the list: the n-th
+/// stone rates n, the one already rated clears it. While hovered they show
+/// what a click would leave. The click is theirs: it neither selects the row
+/// nor, as a double click, opens the item.
+class RateStones : public QWidget {
+public:
+    std::function<void(int)> rate;
+
+    RateStones(int rating, const QColor &on, QWidget *parent = nullptr)
+        : QWidget(parent), m_rating(rating), m_on(on) {
+        setFixedSize(kStep * 3 + 4, 18);
+        setMouseTracking(true);
+        setCursor(Qt::PointingHandCursor);
+        setToolTip(tip());
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        const int shown = m_hover > 0 ? (m_hover == m_rating ? 0 : m_hover) : m_rating;
+        QColor hover = m_on;
+        hover.setAlpha(150);
+        for (int i = 0; i < 3; ++i) {
+            const qreal d = 7;
+            p.setBrush(i < shown ? (m_hover > 0 ? hover : m_on) : kStoneOff);
+            p.drawEllipse(QRectF(2 + i * kStep + (kStep - d) / 2, (height() - d) / 2, d, d));
+        }
+    }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        const int h = at(e->position().x());
+        if (h == m_hover) return;
+        m_hover = h;
+        setToolTip(tip());
+        update();
+    }
+    void leaveEvent(QEvent *) override {
+        m_hover = 0;
+        update();
+    }
+    void mousePressEvent(QMouseEvent *e) override {
+        m_pressed = e->button() == Qt::LeftButton;
+        e->accept();
+    }
+    void mouseDoubleClickEvent(QMouseEvent *e) override { e->accept(); }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        e->accept();
+        if (!m_pressed || e->button() != Qt::LeftButton) return;
+        m_pressed = false;
+        const int n = at(e->position().x());
+        if (n > 0 && rect().contains(e->position().toPoint()) && rate) rate(n == m_rating ? 0 : n);
+    }
+
+private:
+    static constexpr int kStep = 12;
+
+    int at(qreal x) const { return qBound(1, int((x - 2) / kStep) + 1, 3); }
+    QString tip() const {
+        const QString now = m_rating > 0 ? L("Valoración %1 de 3").arg(m_rating) : L("Sin valorar");
+        return now + " · " + L("1 la peor · 3 la mejor · otra vez para quitarla");
+    }
+
+    int m_rating;
+    QColor m_on;
+    int m_hover = 0;
+    bool m_pressed = false;
+};
+
 /// A 4px bar in the accent.
 class Bar : public QWidget {
 public:
@@ -1209,8 +1278,8 @@ Row *CollectionsView::row(const Collection &c, CollectionItem *item, int number,
     right->setContentsMargins(0, 0, 0, 0);
     right->setSpacing(5);
     if (rating && c.has(Collection::kRating)) {
-        auto *s = new coll::Stones(3, item->rating, m_theme.accent);
-        s->setToolTip(item->rating > 0 ? L("Valoración %1 de 3").arg(item->rating) : L("Sin valorar"));
+        auto *s = new coll::RateStones(item->rating, m_theme.accent);
+        s->rate = [this, item](int n) { setRating(item, n); };
         right->addWidget(s, 0, Qt::AlignRight);
     } else if (!rating && c.has(Collection::kPriority)) {
         auto *s = new coll::Stones(3, item->priority, QColor(Theme::fg()));
@@ -1763,6 +1832,13 @@ void CollectionsView::edited() {
     }
 }
 
+/// 1.3.17: 0 clears it.
+void CollectionsView::setRating(CollectionItem *item, int rating) {
+    if (!item) return;
+    item->rating = qBound(0, rating, 3);
+    edited();
+}
+
 void CollectionsView::moveTo(CollectionItem *item, const QString &stateId) {
     const Collection *c = current();
     if (!c || !item) return;
@@ -1784,6 +1860,12 @@ void CollectionsView::openItemMenu(CollectionItem *item, const QPoint &globalPos
                           [this, item, step] { addPages(item, step); });
         menu->addItem("pencil", L("Escribir la página"), QString(),
                       [this, item, globalPos] { openPagePrompt(item, nullptr, globalPos); });
+    }
+    // The rating, from wherever it is shown (tile, row), without Editar.
+    if (c->isFinal(item->state) && c->has(Collection::kRating)) {
+        menu->addHeader(L("Valoración"));
+        menu->addChoice({QStringLiteral("—"), "1", "2", "3"}, item->rating,
+                        [this, item](int n) { setRating(item, n); });
     }
     for (const CollectionState &s : c->states) {
         if (s.id == item->state) continue;
@@ -2273,10 +2355,8 @@ void CollectionsView::refreshDetail() {
             auto *b = textButton("segOption", QString::number(r));
             b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
             b->setProperty("chosen", item->rating == r);
-            connect(b, &QToolButton::clicked, this, [this, item, r] {
-                item->rating = item->rating == r ? 0 : r;
-                edited();
-            });
+            connect(b, &QToolButton::clicked, this,
+                    [this, item, r] { setRating(item, item->rating == r ? 0 : r); });
             tl->addWidget(b, 1);
         }
         rb->addWidget(track);
