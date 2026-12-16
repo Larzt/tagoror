@@ -969,14 +969,26 @@ void editCollection(const Theme *theme, QWidget *host, Store *store, Collection 
                 move->setCursor(Qt::PointingHandCursor);
                 move->setFocusPolicy(Qt::TabFocus);
                 move->setToolTip(dir < 0 ? L("Subir") : L("Bajar"));
-                move->setEnabled(dir < 0 ? i > 0 : !last);
-                QObject::connect(move, &QToolButton::clicked, move, [draft, i, dir, rebuild] {
+                // The queue and the finished state cannot be "in progress": a
+                // move that would put the one in progress first or last is
+                // not offered, rather than quietly taking the mark off it
+                // (and with it the reading card and the page).
+                const auto endsInProgress = [draft](int a, int b) {
+                    const int lastIndex = int(draft->states.size()) - 1;
+                    const auto atEnd = [lastIndex](int k) { return k == 0 || k == lastIndex; };
+                    return (draft->states.at(a).inProgress && atEnd(b)) ||
+                           (draft->states.at(b).inProgress && atEnd(a));
+                };
+                const int to = i + dir;
+                const bool inRange = to >= 0 && to < draft->states.size();
+                const bool blocked = inRange && endsInProgress(i, to);
+                move->setEnabled(inRange && !blocked);
+                if (blocked)
+                    move->setToolTip(L("El estado en curso no puede ir el primero ni el último"));
+                QObject::connect(move, &QToolButton::clicked, move, [draft, i, dir, rebuild, endsInProgress] {
                     const int j = i + dir;
-                    if (j < 0 || j >= draft->states.size()) return;
+                    if (j < 0 || j >= draft->states.size() || endsInProgress(i, j)) return;
                     draft->states.swapItemsAt(i, j);
-                    // The queue and the finished state cannot be "in progress".
-                    draft->states.first().inProgress = false;
-                    draft->states.last().inProgress = false;
                     (*rebuild)();
                 });
                 l->addWidget(move);

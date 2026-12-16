@@ -925,6 +925,7 @@ const QHash<QString, QString> &table() {
         {"Mejor valorados primero", "Best rated first"},
         {"Mover a %1", "Move to %1"},
         {"Muestra la tarjeta con progreso", "Shows the card with progress"},
+        {"El estado en curso no puede ir el primero ni el último", "The state in progress cannot go first or last"},
         {"Más antiguos primero", "Oldest first"},
         {"Más recientes primero", "Newest first"},
         {"Nada coincide con la búsqueda.", "Nothing matches the search."},
