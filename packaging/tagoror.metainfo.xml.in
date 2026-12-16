@@ -96,16 +96,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
-    <release version="1.3.17" date="2026-12-16">
-      <description>
-        <p>Collections: finished items are rated by clicking their stones in the
-           list, or from their right-click menu, without opening Edit.</p>
-      </description>
-    </release>
     <release version="1.3.16" date="2026-12-16">
       <description>
-        <p>Collections: finished items are rated from 1 to 3, 3 the best, and
-           can be rated right in their card.</p>
+        <p>Collections: finished items are rated from 1 (didn't like it at all)
+           to 5 (masterpiece), by clicking their stones in the list or from
+           their right-click menu, and the rating shows by name in the lists
+           and under the covers.</p>
       </description>
     </release>
     <release version="1.3.15" date="2026-12-03">

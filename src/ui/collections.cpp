@@ -191,7 +191,7 @@ private:
     QString m_image;
 };
 
-/// Priority or rating, both 1–3, as stones of slightly uneven size, as in the
+/// Priority (3) as stones of slightly uneven size, as in the
 /// design: drawn by hand, they read as stones rather than as a progress bar.
 class Stones : public QWidget {
 public:
@@ -224,7 +224,7 @@ private:
     QColor m_on;
 };
 
-/// 1.3.17: the rating's three stones, clicked right in the list: the n-th
+/// 1.3.16: the rating's five stones, clicked right in the list: the n-th
 /// stone rates n, the one already rated clears it. While hovered they show
 /// what a click would leave. The click is theirs: it neither selects the row
 /// nor, as a double click, opens the item.
@@ -234,7 +234,7 @@ public:
 
     RateStones(int rating, const QColor &on, QWidget *parent = nullptr)
         : QWidget(parent), m_rating(rating), m_on(on) {
-        setFixedSize(kStep * 3 + 4, 18);
+        setFixedSize(kStep * 5 + 4, 18);
         setMouseTracking(true);
         setCursor(Qt::PointingHandCursor);
         setToolTip(tip());
@@ -248,7 +248,7 @@ protected:
         const int shown = m_hover > 0 ? (m_hover == m_rating ? 0 : m_hover) : m_rating;
         QColor hover = m_on;
         hover.setAlpha(150);
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 5; ++i) {
             const qreal d = 7;
             p.setBrush(i < shown ? (m_hover > 0 ? hover : m_on) : kStoneOff);
             p.drawEllipse(QRectF(2 + i * kStep + (kStep - d) / 2, (height() - d) / 2, d, d));
@@ -281,10 +281,13 @@ protected:
 private:
     static constexpr int kStep = 12;
 
-    int at(qreal x) const { return qBound(1, int((x - 2) / kStep) + 1, 3); }
+    int at(qreal x) const { return qBound(1, int((x - 2) / kStep) + 1, 5); }
     QString tip() const {
-        const QString now = m_rating > 0 ? L("Valoración %1 de 3").arg(m_rating) : L("Sin valorar");
-        return now + " · " + L("1 la peor · 3 la mejor · otra vez para quitarla");
+        // What a click there gives, while hovered; else what it has.
+        const int r = m_hover > 0 ? m_hover : m_rating;
+        const QString now = r > 0 ? L("%1 · %2 de 5").arg(L(CollectionItem::ratingName(r))).arg(r)
+                                  : L("Sin valorar");
+        return now + "\n" + L("Clic en una piedra para valorar · en la misma, para quitarla");
     }
 
     int m_rating;
@@ -462,6 +465,9 @@ public:
     QColor stateColor;
     int percent = -1;
     bool priority = true;
+    /// 1.3.16: finished, in a collection with ratings: 0–5, shown in the foot
+    /// by name and as five stones in place of the state and the priority.
+    int rating = -1;
     bool showYear = true;
     bool showAuthor = true;
     QString image;   ///< The cover picture's path, resolved once; empty: the colour.
@@ -574,18 +580,27 @@ protected:
         p.setPen(stateColor);
         // The state, and how far along while in progress; elided before it
         // reaches the stones ("por escuchar" on a narrow tile).
-        const qreal stones = priority ? 3 * 5 + 2 * 2 + 6 : 0;
-        const QString footText = percent >= 0 ? QString("%1 · %2%").arg(state).arg(percent) : state;
+        int stoneCount = rating >= 0 ? 5 : priority ? 3 : 0;
+        QString footText = percent >= 0 ? QString("%1 · %2%").arg(state).arg(percent) : state;
+        if (rating >= 0) {
+            footText = rating > 0 ? L(CollectionItem::ratingName(rating)) : L("sin valorar");
+            p.setPen(rating > 0 ? theme->accent : QColor(Theme::muted()));
+            // The name is what tells: on a tile too narrow for both, it alone.
+            if (QFontMetricsF(mono).horizontalAdvance(footText) + 5 * 5 + 4 * 2 + 6 > foot.width())
+                stoneCount = 0;
+        }
+        const qreal stones = stoneCount > 0 ? stoneCount * 5 + (stoneCount - 1) * 2 + 6 : 0;
         p.drawText(foot.adjusted(0, 0, -stones, 0), Qt::AlignLeft | Qt::AlignVCenter,
                    QFontMetricsF(mono).elidedText(footText, Qt::ElideRight, foot.width() - stones));
-        if (priority) {
-            static const qreal sizes[3] = {5, 5, 5};
-            qreal x = foot.right() - 3 * 5 - 2 * 2;
+        if (stoneCount > 0) {
+            const bool rated = rating >= 0;
+            const int filled = rated ? rating : item->priority;
+            qreal x = foot.right() - stoneCount * 5 - (stoneCount - 1) * 2;
             p.setPen(Qt::NoPen);
-            for (int i = 0; i < 3; ++i) {
-                p.setBrush(i < item->priority ? QColor(Theme::fg()) : kStoneOff);
-                p.drawEllipse(QRectF(x, foot.center().y() - sizes[i] / 2, sizes[i], sizes[i]));
-                x += sizes[i] + 2;
+            for (int i = 0; i < stoneCount; ++i) {
+                p.setBrush(i < filled ? (rated ? theme->accent : QColor(Theme::fg())) : kStoneOff);
+                p.drawEllipse(QRectF(x, foot.center().y() - 2.5, 5, 5));
+                x += 5 + 2;
             }
         }
     }
@@ -1278,9 +1293,21 @@ Row *CollectionsView::row(const Collection &c, CollectionItem *item, int number,
     right->setContentsMargins(0, 0, 0, 0);
     right->setSpacing(5);
     if (rating && c.has(Collection::kRating)) {
+        // The name beside the stones, so it reads without opening the item.
+        auto *line = new QHBoxLayout;
+        line->setContentsMargins(0, 0, 0, 0);
+        line->setSpacing(6);
+        auto *name = new QLabel(item->rating > 0 ? L(CollectionItem::ratingName(item->rating))
+                                                 : L("sin valorar"));
+        name->setObjectName("meta");
+        if (item->rating > 0)
+            name->setStyleSheet(QString("color: %1;").arg(m_theme.accent.name()));
+        line->addWidget(name, 0, Qt::AlignVCenter);
         auto *s = new coll::RateStones(item->rating, m_theme.accent);
         s->rate = [this, item](int n) { setRating(item, n); };
-        right->addWidget(s, 0, Qt::AlignRight);
+        line->addWidget(s, 0, Qt::AlignVCenter);
+        right->addLayout(line);
+        right->setAlignment(line, Qt::AlignRight);
     } else if (!rating && c.has(Collection::kPriority)) {
         auto *s = new coll::Stones(3, item->priority, QColor(Theme::fg()));
         s->setToolTip(item->priority == 3   ? L("Prioridad alta")
@@ -1832,10 +1859,10 @@ void CollectionsView::edited() {
     }
 }
 
-/// 1.3.17: 0 clears it.
+/// 1.3.16: 0 clears it.
 void CollectionsView::setRating(CollectionItem *item, int rating) {
     if (!item) return;
-    item->rating = qBound(0, rating, 3);
+    item->rating = qBound(0, rating, 5);
     edited();
 }
 
@@ -1864,8 +1891,11 @@ void CollectionsView::openItemMenu(CollectionItem *item, const QPoint &globalPos
     // The rating, from wherever it is shown (tile, row), without Editar.
     if (c->isFinal(item->state) && c->has(Collection::kRating)) {
         menu->addHeader(L("Valoración"));
-        menu->addChoice({QStringLiteral("—"), "1", "2", "3"}, item->rating,
-                        [this, item](int n) { setRating(item, n); });
+        for (int r = 5; r >= 1; --r)
+            menu->addShortcutItem(r == item->rating ? "check" : "", L(CollectionItem::ratingName(r)),
+                                  QString::number(r), [this, item, r] { setRating(item, r); });
+        if (item->rating > 0)
+            menu->addShortcutItem("", L("Quitar la valoración"), QString(), [this, item] { setRating(item, 0); });
     }
     for (const CollectionState &s : c->states) {
         if (s.id == item->state) continue;
@@ -2203,6 +2233,7 @@ void CollectionsView::fillGrid(QVBoxLayout *col, const Collection &c, const QLis
                                                      : kAmber;
         t->percent = c.isInProgress(item->state) && c.has(Collection::kProgress) ? item->percent() : -1;
         t->priority = c.has(Collection::kPriority);
+        if (c.isFinal(item->state) && c.has(Collection::kRating)) t->rating = item->rating;
         t->showYear = c.has(Collection::kYear);
         t->showAuthor = c.has(Collection::kAuthor);
         t->image = item->coverPath();
@@ -2213,6 +2244,8 @@ void CollectionsView::fillGrid(QVBoxLayout *col, const Collection &c, const QLis
         if (t->showAuthor && !item->author.isEmpty()) tip << item->author;
         const QString figures = progressText(c, item);
         if (!figures.isEmpty()) tip << figures;
+        if (t->rating > 0)
+            tip << L("%1 · %2 de 5").arg(L(CollectionItem::ratingName(t->rating))).arg(t->rating);
         for (const CollectionField &f : c.custom) {   // the Saga, and the like
             const QString value = item->extra.value(f.key).toString().trimmed();
             if (!value.isEmpty()) tip << f.name + ": " + value;
@@ -2339,20 +2372,22 @@ void CollectionsView::refreshDetail() {
         pb->addWidget(track);
         m_detail->addLayout(pb);
     } else if (c->has(Collection::kRating) && c->isFinal(item->state)) {
-        // Rating, 1 to 3, also right here; the chosen one again clears it.
+        // Rating, 1 to 5, also right here; the chosen one again clears it.
         auto *rb = new QVBoxLayout;
         rb->setSpacing(6);
-        auto *label = new QLabel(L("Valoración"));
+        auto *label = new QLabel(item->rating > 0 ? L("Valoración") + " · " +
+                                                        L(CollectionItem::ratingName(item->rating))
+                                                  : L("Valoración"));
         label->setObjectName("setFieldLabel");
         rb->addWidget(label);
         auto *track = new QFrame;
         track->setObjectName("segTrack");
-        track->setToolTip(L("1 la peor · 3 la mejor · otra vez para quitarla"));
         auto *tl = new QHBoxLayout(track);
         tl->setContentsMargins(3, 3, 3, 3);
         tl->setSpacing(2);
-        for (int r = 1; r <= 3; ++r) {
+        for (int r = 1; r <= 5; ++r) {
             auto *b = textButton("segOption", QString::number(r));
+            b->setToolTip(L(CollectionItem::ratingName(r)));
             b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
             b->setProperty("chosen", item->rating == r);
             connect(b, &QToolButton::clicked, this,
