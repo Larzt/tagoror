@@ -168,6 +168,12 @@ struct CollectionItem {
     /// Muted cover colours, readable under white text. Stored by index, like
     /// Project::paletteColor.
     static constexpr int kCovers = 12;
+    /// The name of rating @p r (1–5) in Spanish, for L(); empty for 0.
+    static QString ratingName(int r) {
+        static const char *names[5] = {"No me gustó nada", "Está bien", "Recomendado",
+                                       "Excelente", "Obra maestra"};
+        return r >= 1 && r <= 5 ? QString::fromUtf8(names[r - 1]) : QString();
+    }
     static QColor coverColor(int index) {
         static const char *const palette[kCovers] = {
             "#3f6b73", "#7a6a3a", "#7a3f4a", "#3d5a80", "#6b4f7a", "#4f6d5a",
@@ -189,7 +195,8 @@ struct CollectionItem {
     int priority = 2;         ///< 1 low, 2 medium, 3 high.
     /// Hand-made order inside the queue, among equal priorities. Lower first.
     double queuePos = 0;
-    int rating = 0;           ///< 0–5; 0: not rated.
+    /// 1–5, 0: not rated. 1.3.16 named each step (ratingName()).
+    int rating = 0;
     QStringList tags;
     int color = 0;            ///< coverColor() index: the cover without an image.
     /// 1.3.4: a picture for the cover, a file in images/ (as the notes' are),

@@ -4,6 +4,38 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.16] — 2026-12-16
+
+### Changed
+
+- **Colecciones: ratings with names, given and seen without opening the
+  item.** Something finished is rated from 1 to 5, each step with its name:
+  1 *No me gustó nada*, 2 *Está bien*, 3 *Recomendado*, 4 *Excelente*,
+  5 *Obra maestra*.
+  - **Seen at a glance.** In the lists (*Leído*, the wide mode's list) the
+    name shows in the accent beside five stones; in the wide mode's grid it
+    replaces the state under the cover, with its stones, and is in the
+    tooltip. Not rated reads *sin valorar*.
+  - **Given in one click.** The stones in the list are clicked: the n-th
+    gives n, the one already given clears it, and while hovered they show,
+    with the name in the tooltip, what a click would leave. The right-click
+    menu of a row or a cover lists the five by name, and the wide mode's
+    card has 1–5 buttons. *Editar* still has it too.
+  - Ratings given before keep their number.
+
+### Fixed
+
+- **Colecciones: reordering the states no longer drops *en curso*.** Moving
+  the state in progress (*Leyendo*) to the first or last place, or another
+  state past it, quietly took the mark off it, and with it the reading card,
+  the percentage and the page, in the list and in *Editar*. That move is now
+  not offered, with a tooltip saying why; the pages read were never lost.
+- **Planner: saving an edit no longer jumps to another day.** Pressing Enter
+  (or *Guardar*) after editing an event took the planner to the date in the
+  form, which for a repeating event is the series' first day, far from the
+  one being looked at. It now stays where it was, and moves only for a new
+  event or when the date itself was changed.
+
 ## [1.3.15] — 2026-12-03
 
 ### Fixed
