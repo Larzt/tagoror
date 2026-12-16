@@ -185,7 +185,9 @@ QJsonObject CollectionItem::toJson() const {
     o["state"] = state;
     o["priority"] = priority;
     o["queuePos"] = queuePos;
-    o["rating"] = rating;
+    o["score"] = rating;
+    // The old 0–5 for versions before 1.3.16: 1, 3 and 5 come back as 1, 2, 3.
+    o["rating"] = rating > 0 ? rating * 2 - 1 : 0;
     o["tags"] = QJsonArray::fromStringList(tags);
     o["color"] = color;
     o["cover"] = cover;
@@ -213,7 +215,13 @@ CollectionItem *CollectionItem::fromJson(const QJsonObject &o) {
     i->state = o["state"].toString();
     i->priority = qBound(1, o["priority"].toInt(2), 3);
     i->queuePos = o["queuePos"].toDouble();
-    i->rating = qBound(0, o["rating"].toInt(), 5);
+    if (o.contains("score")) {
+        i->rating = qBound(0, o["score"].toInt(), 3);
+    } else {
+        // Before 1.3.16, 0–5: 1–2 is a 1, 3 a 2, 4–5 a 3.
+        const int old = qBound(0, o["rating"].toInt(), 5);
+        i->rating = old == 0 ? 0 : old <= 2 ? 1 : old == 3 ? 2 : 3;
+    }
     for (const QJsonValue v : o["tags"].toArray()) i->tags << v.toString();
     i->color = qBound(0, o["color"].toInt(), kCovers - 1);
     // A bare file name: nothing from a synced file reaches outside images/.

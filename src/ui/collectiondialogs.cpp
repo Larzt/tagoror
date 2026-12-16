@@ -451,7 +451,7 @@ void editItem(const Theme *theme, QWidget *host, Store *store, Collection *c, Co
         rv->setContentsMargins(0, 0, 0, 0);
         rv->setSpacing(5);
         rv->addWidget(fieldLabel(L("Valoración")));
-        rv->addWidget(segments({QStringLiteral("—"), "1", "2", "3", "4", "5"}, &ratingBtns));
+        rv->addWidget(segments({QStringLiteral("—"), "1", "2", "3"}, &ratingBtns));
         col->addWidget(ratingBox);
     }
 
@@ -771,7 +771,7 @@ const QList<FieldInfo> &fieldInfo() {
         {Collection::kYear, "Año de publicación", "número"},
         {Collection::kProgress, "Progreso", "páginas, episodios…"},
         {Collection::kPriority, "Prioridad", "baja · media · alta"},
-        {Collection::kRating, "Valoración", "0–5"},
+        {Collection::kRating, "Valoración", "1–3 · 3 la mejor"},
         {Collection::kIsbn, "ISBN", "texto"},
         {Collection::kSynopsis, "Sinopsis", "texto largo"},
     };

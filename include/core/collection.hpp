@@ -189,7 +189,9 @@ struct CollectionItem {
     int priority = 2;         ///< 1 low, 2 medium, 3 high.
     /// Hand-made order inside the queue, among equal priorities. Lower first.
     double queuePos = 0;
-    int rating = 0;           ///< 0–5; 0: not rated.
+    /// 1.3.16: 1 the worst, 3 the best; 0: not rated. Saved as "score"; before,
+    /// "rating" held 0–5, read once into this scale and still written for them.
+    int rating = 0;
     QStringList tags;
     int color = 0;            ///< coverColor() index: the cover without an image.
     /// 1.3.4: a picture for the cover, a file in images/ (as the notes' are),

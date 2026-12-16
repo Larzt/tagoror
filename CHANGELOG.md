@@ -4,6 +4,17 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.16] — 2026-12-16
+
+### Changed
+
+- **Colecciones: ratings go from 1 to 3**, 3 the best and 1 the worst,
+  instead of 0 to 5. Something finished is rated in *Editar* (—, 1, 2, 3) or,
+  in the wide mode, right in its card, where clicking the chosen number again
+  clears it. The list shows three stones. Ratings given before are carried
+  over: 1–2 become 1, 3 becomes 2, and 4–5 become 3. Older versions syncing
+  the same data still read a rating they understand.
+
 ## [1.3.15] — 2026-12-03
 
 ### Fixed
