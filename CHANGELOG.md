@@ -4,26 +4,24 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.3.17] — 2026-12-16
-
-### Changed
-
-- **Colecciones: rating without opening *Editar*.** The three stones of
-  something finished, in the list (*Leído* and the wide mode's list), are
-  clicked to rate it: the n-th stone gives n, the one already given clears
-  it, and while hovered they show what a click would leave. The right-click
-  menu of a row or a tile has *Valoración* too (—, 1, 2, 3).
-
 ## [1.3.16] — 2026-12-16
 
 ### Changed
 
-- **Colecciones: ratings go from 1 to 3**, 3 the best and 1 the worst,
-  instead of 0 to 5. Something finished is rated in *Editar* (—, 1, 2, 3) or,
-  in the wide mode, right in its card, where clicking the chosen number again
-  clears it. The list shows three stones. Ratings given before are carried
-  over: 1–2 become 1, 3 becomes 2, and 4–5 become 3. Older versions syncing
-  the same data still read a rating they understand.
+- **Colecciones: ratings with names, given and seen without opening the
+  item.** Something finished is rated from 1 to 5, each step with its name:
+  1 *No me gustó nada*, 2 *Está bien*, 3 *Recomendado*, 4 *Excelente*,
+  5 *Obra maestra*.
+  - **Seen at a glance.** In the lists (*Leído*, the wide mode's list) the
+    name shows in the accent beside five stones; in the wide mode's grid it
+    replaces the state under the cover, with its stones, and is in the
+    tooltip. Not rated reads *sin valorar*.
+  - **Given in one click.** The stones in the list are clicked: the n-th
+    gives n, the one already given clears it, and while hovered they show,
+    with the name in the tooltip, what a click would leave. The right-click
+    menu of a row or a cover lists the five by name, and the wide mode's
+    card has 1–5 buttons. *Editar* still has it too.
+  - Ratings given before keep their number.
 
 ## [1.3.15] — 2026-12-03
 
