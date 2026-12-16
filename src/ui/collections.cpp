@@ -191,7 +191,7 @@ private:
     QString m_image;
 };
 
-/// Priority (3) or rating (5) as stones of slightly uneven size, as in the
+/// Priority or rating, both 1–3, as stones of slightly uneven size, as in the
 /// design: drawn by hand, they read as stones rather than as a progress bar.
 class Stones : public QWidget {
 public:
@@ -1209,8 +1209,8 @@ Row *CollectionsView::row(const Collection &c, CollectionItem *item, int number,
     right->setContentsMargins(0, 0, 0, 0);
     right->setSpacing(5);
     if (rating && c.has(Collection::kRating)) {
-        auto *s = new coll::Stones(5, item->rating, m_theme.accent);
-        s->setToolTip(L("Valoración %1 de 5").arg(item->rating));
+        auto *s = new coll::Stones(3, item->rating, m_theme.accent);
+        s->setToolTip(item->rating > 0 ? L("Valoración %1 de 3").arg(item->rating) : L("Sin valorar"));
         right->addWidget(s, 0, Qt::AlignRight);
     } else if (!rating && c.has(Collection::kPriority)) {
         auto *s = new coll::Stones(3, item->priority, QColor(Theme::fg()));
@@ -2257,9 +2257,30 @@ void CollectionsView::refreshDetail() {
         pb->addWidget(track);
         m_detail->addLayout(pb);
     } else if (c->has(Collection::kRating) && c->isFinal(item->state)) {
-        auto *s5 = new coll::Stones(5, item->rating, m_theme.accent);
-        s5->setToolTip(L("Valoración %1 de 5").arg(item->rating));
-        m_detail->addWidget(s5);
+        // Rating, 1 to 3, also right here; the chosen one again clears it.
+        auto *rb = new QVBoxLayout;
+        rb->setSpacing(6);
+        auto *label = new QLabel(L("Valoración"));
+        label->setObjectName("setFieldLabel");
+        rb->addWidget(label);
+        auto *track = new QFrame;
+        track->setObjectName("segTrack");
+        track->setToolTip(L("1 la peor · 3 la mejor · otra vez para quitarla"));
+        auto *tl = new QHBoxLayout(track);
+        tl->setContentsMargins(3, 3, 3, 3);
+        tl->setSpacing(2);
+        for (int r = 1; r <= 3; ++r) {
+            auto *b = textButton("segOption", QString::number(r));
+            b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            b->setProperty("chosen", item->rating == r);
+            connect(b, &QToolButton::clicked, this, [this, item, r] {
+                item->rating = item->rating == r ? 0 : r;
+                edited();
+            });
+            tl->addWidget(b, 1);
+        }
+        rb->addWidget(track);
+        m_detail->addLayout(rb);
     }
 
     if (!item->tags.isEmpty()) {

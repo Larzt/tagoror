@@ -980,7 +980,10 @@ const QHash<QString, QString> &table() {
         {"Título, autor o etiqueta", "Title, author or tag"},
         {"Una lista de libros por leer, leyendo y leídos, con su progreso y tu cola por prioridad.", "A list of books to read, reading and read, with their progress and your queue by priority."},
         {"Valoración", "Rating"},
-        {"Valoración %1 de 5", "Rated %1 out of 5"},
+        {"Valoración %1 de 3", "Rated %1 out of 3"},
+        {"Sin valorar", "Not rated"},
+        {"1 la peor · 3 la mejor · otra vez para quitarla", "1 the worst · 3 the best · again to clear it"},
+        {"1–3 · 3 la mejor", "1–3 · 3 the best"},
         {"Ver cola", "See queue"},
         {"Ver solo «%1»", "Show only “%1”"},
         // 1.3.2: the narrow panel's tag filter.
