@@ -4,6 +4,16 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.17] — 2026-12-16
+
+### Changed
+
+- **Colecciones: rating without opening *Editar*.** The three stones of
+  something finished, in the list (*Leído* and the wide mode's list), are
+  clicked to rate it: the n-th stone gives n, the one already given clears
+  it, and while hovered they show what a click would leave. The right-click
+  menu of a row or a tile has *Valoración* too (—, 1, 2, 3).
+
 ## [1.3.16] — 2026-12-16
 
 ### Changed

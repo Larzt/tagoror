@@ -156,6 +156,7 @@ private:
     void select(CollectionItem *item);
     void addPages(CollectionItem *item, int pages);
     void moveTo(CollectionItem *item, const QString &stateId);
+    void setRating(CollectionItem *item, int rating);
     void edited();
 
     /// Queue reordering by hand: the row follows the pointer inside the list,
