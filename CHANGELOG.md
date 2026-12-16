@@ -13,6 +13,11 @@ All notable changes to Tagoror are recorded here. Versions follow
   state past it, quietly took the mark off it, and with it the reading card,
   the percentage and the page, in the list and in *Editar*. That move is now
   not offered, with a tooltip saying why; the pages read were never lost.
+- **Planner: saving an edit no longer jumps to another day.** Pressing Enter
+  (or *Guardar*) after editing an event took the planner to the date in the
+  form, which for a repeating event is the series' first day, far from the
+  one being looked at. It now stays where it was, and moves only for a new
+  event or when the date itself was changed.
 
 ## [1.3.16] — 2026-12-16
 

@@ -2513,6 +2513,11 @@ void PlannerView::saveEditor() {
     Event *e = m_editing ? m_editing : new Event;
     const bool isNew = m_editing == nullptr;
     const bool moved = e->date != date || e->start != start;
+    // Only a new one, or one given another date, takes the planner there. An
+    // edit that leaves the date alone stays on the day being looked at: for a
+    // repeating event the form's date is the series' first, and going there
+    // jumped to a day that seemed random.
+    const bool redated = isNew || e->date != date;
     e->title = title;
     e->kind = m_fKind == 1 ? Event::Task : Event::Meeting;
     e->date = date;
@@ -2535,7 +2540,7 @@ void PlannerView::saveEditor() {
     closeEditor();
     if (isNew) emit eventCreated(e);
     else emit eventChanged(e);
-    goTo(date);
+    if (redated) goTo(date);
 }
 
 // Copy, paste and duplicate.
