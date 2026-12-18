@@ -1,24 +1,26 @@
 # Compila Tagoror para Windows y empaqueta el instalador y el ZIP portable.
 #
-# En cada push a main sirve de aviso de que algo dejó de compilar allí;
-# al publicar una etiqueta (v1.3.0), además cuelga los dos ficheros de la release.
-#
-# release.yml lo llama además con workflow_call para no repetir aquí su build.
-# Cuando lo llama, la versión llega como entrada: la release se decide desde
-# CMakeLists.txt en un push a main, donde no hay etiqueta de la que sacarla.
+# En cada push a main y en cada PR sirve de aviso de que algo dejó de compilar
+# allí. release.yml lo llama además con workflow_call para no repetir aquí su
+# build: le pasa la versión y el borrador de release al que subir los dos
+# ficheros (la release se decide desde CMakeLists.txt en un push a main, donde
+# no hay etiqueta de la que sacar la versión).
 
 name: Windows
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
   workflow_call:
     inputs:
       version:
         description: 'Versión a compilar; si falta se deduce como en un push'
+        required: false
+        type: string
+      release_tag:
+        description: 'Borrador de release al que subir los paquetes (lo crea release.yml)'
         required: false
         type: string
 
@@ -34,6 +36,9 @@ concurrency:
   group: windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.workflow == 'Windows' }}
 
+# write solo hace falta para colgar los paquetes en el borrador de la release,
+# pero un workflow llamado no puede pasar de lo que declara aquí y no hay
+# permisos condicionales. En un PR de un fork el token sigue siendo de lectura.
 permissions:
   contents: write
 
@@ -48,7 +53,7 @@ jobs:
       - uses: actions/checkout@v4
 
       # Inno Setup exige que la versión sea numérica (x.y.z).
-      # Fuera de una etiqueta se usa la del propio CMakeLists.
+      # Si release.yml no la pasa, se usa la del propio CMakeLists.
       - name: Averiguar la versión
         id: version
         shell: bash
@@ -59,8 +64,6 @@ jobs:
         run: |
           if [[ -n "$INPUT_VERSION" ]]; then
             version="$INPUT_VERSION"
-          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            version="${GITHUB_REF#refs/tags/v}"
           else
             version="$(sed -n 's/^project(tagoror VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
           fi
@@ -204,7 +207,24 @@ jobs:
             throw "Inno Setup terminó con código $LASTEXITCODE"
           }
 
+      # Para la release: los paquetes van directos a su borrador, sin pasar
+      # por los artefactos de Actions (ver release.yml).
+      - name: Subir a la release
+        if: inputs.release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            Tagoror-*-win64.zip \
+            dist-installer/Tagoror-*-setup.exe
+
+      # Lanzado a mano: se guarda como artefacto para poder bajarlo, solo un
+      # día. La cuota de artefactos es de 0,5 GB y cada build deja cientos de
+      # MB, así que en un push o un PR basta con saber que compila.
       - name: Guardar los dos paquetes
+        if: inputs.release_tag == '' && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: tagoror-windows-${{ steps.version.outputs.version }}
@@ -212,11 +232,4 @@ jobs:
             Tagoror-*-win64.zip
             dist-installer/Tagoror-*-setup.exe
           if-no-files-found: error
-
-      - name: Colgarlos de la release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            Tagoror-*-win64.zip
-            dist-installer/Tagoror-*-setup.exe
+          retention-days: 1
