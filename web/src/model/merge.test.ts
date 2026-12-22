@@ -176,14 +176,33 @@ describe('editar', () => {
     expect(addItem(note, 'y').items).toHaveLength(2);
     expect(removeItem(note, 0).items).toEqual([]);
   });
-  it('crea con la primera línea de título y todos los campos del escritorio', () => {
-    const { element } = createNote({ type: 'check', text: 'Compra\npan\n\nleche ', area: 'default', dueAt: 0 }, 'z', 9);
-    expect(Object.keys(element).sort()).toEqual(
+  const create = (type: 'text' | 'check' | 'reminder' | 'markdown', title: string, text: string) =>
+    createNote({ type, title, text, area: 'default', dueAt: 5 }, 'z', 9).element;
+  it('crea con todos los campos del escritorio', () => {
+    expect(Object.keys(create('text', 'a', 'b')).sort()).toEqual(
       ['audio', 'body', 'due', 'dueAtMs', 'durationMs', 'fired', 'id', 'images', 'imagesHidden', 'items', 'level', 'links', 'peaks', 'repeat', 'title', 'type', 'updated'],
     );
-    expect(element.items).toEqual([{ text: 'pan', done: false }, { text: 'leche', done: false }]);
-    const text = createNote({ type: 'text', text: 'Uno\ndos\ntres', area: 't', dueAt: 0 }, 'z', 9).element;
-    expect([text.title, text.body, text.area]).toEqual(['Uno', 'dos\ntres', 't']);
+    expect(createNote({ type: 'text', title: 'a', text: '', area: 't', dueAt: 0 }, 'z', 9).element.area).toBe('t');
+  });
+  it('sin título, la primera línea pasa a serlo y no se repite', () => {
+    for (const type of ['text', 'reminder', 'markdown'] as const) {
+      const a = create(type, ' ', '\n  \nUno\n\ndos\ntres\n');
+      expect([a.title, a.body, a.items]).toEqual(['Uno', 'dos\ntres', []]);
+      const b = create(type, '', 'Solo');
+      expect([b.title, b.body]).toEqual(['Solo', '']);
+      // Repeated on purpose is kept.
+      const c = create(type, 'Uno', 'Uno\ndos');
+      expect([c.title, c.body]).toEqual(['Uno', 'Uno\ndos']);
+      expect(create(type, 'Código', '\n    sangrado').body).toBe('    sangrado');
+    }
+  });
+  it('una lista conserva todos sus elementos, con título o sin él', () => {
+    const texts = (note: Json) => (note.items as Json[]).map((i) => i.text);
+    const a = create('check', '', 'pan\n\n leche \npan');
+    expect([a.title, a.body, texts(a)]).toEqual(['Nueva lista', '', ['pan', 'leche', 'pan']]);
+    const b = create('check', 'Compra', 'pan\nleche');
+    expect([b.title, b.body, texts(b)]).toEqual(['Compra', '', ['pan', 'leche']]);
+    expect(texts(create('check', 'Compra', ''))).toEqual([]);
   });
   it('el borrador solo cambia lo que se ha tocado', () => {
     const base = { ...note, body: 'b', futuro: 1, items: [{ text: 'x', done: false, k: 7 }] };

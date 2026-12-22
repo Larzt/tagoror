@@ -2,8 +2,9 @@ import type { NewNote } from './edit';
 
 /// The new note while it is being written: whatever way it ends, it is created once
 /// at most.
+const hasText = (n: NewNote): boolean => !!(n.title.trim() || n.text.trim());
 export const isReady = (n: NewNote): boolean =>
-  !!n.text.trim() && (n.type !== 'reminder' || n.dueAt > 0);
+  hasText(n) && (n.type !== 'reminder' || n.dueAt > 0);
 
 export function composer(create: (n: NewNote) => void) {
   let done = false;
@@ -20,7 +21,7 @@ export function composer(create: (n: NewNote) => void) {
     },
     /// Going back is not «Cancelar»: what was typed stays, without a date if it had none.
     leave(n: NewNote) {
-      if (done || !n.text.trim()) return;
+      if (done || !hasText(n)) return;
       done = true;
       create(isReady(n) ? n : { ...n, type: 'text' });
     },

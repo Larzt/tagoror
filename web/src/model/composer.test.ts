@@ -3,7 +3,7 @@ import { composer } from './composer';
 import type { NewNote } from './edit';
 
 const note = (text: string, extra: Partial<NewNote> = {}): NewNote => ({
-  type: 'text', text, area: 'default', dueAt: 0, ...extra,
+  type: 'text', title: '', text, area: 'default', dueAt: 0, ...extra,
 });
 
 describe('nota nueva', () => {
@@ -17,7 +17,7 @@ describe('nota nueva', () => {
   it('volver atrás vacía o con espacios no crea nada', () => {
     const create = vi.fn();
     for (const type of ['text', 'check', 'reminder', 'markdown'] as const)
-      for (const text of ['', '   ', ' \n \n\t']) composer(create).leave(note(text, { type, dueAt: 5 }));
+      for (const text of ['', '   ', ' \n \n\t']) composer(create).leave(note(text, { type, title: text, dueAt: 5 }));
     expect(create).not.toHaveBeenCalled();
   });
   it('volver atrás con texto la guarda; un aviso sin fecha, como texto', () => {

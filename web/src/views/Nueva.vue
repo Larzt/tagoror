@@ -5,6 +5,7 @@ import { addDays, dayOf, timeLabel } from '../model/dates';
 import { fromLocalTime, localTime, type NewNote } from '../model/edit';
 import { useDatos } from '../stores/datos';
 import { enlace, ir } from '../ui/ruta';
+import { ignorarToques } from '../ui/toques';
 
 const props = defineProps<{ area: string }>();
 const TYPES: { id: NewNote['type']; nombre: string; pista: string }[] = [
@@ -32,8 +33,8 @@ const atajos = [
 ].filter((a) => a.valor > `${today}T${timeLabel(opened)}`);
 const nota = computed<NewNote>(() => ({
   type: tipo.value.id,
-  // Without a title, the first line of the text is the title.
-  text: `${titulo.value}\n${cuerpo.value}`,
+  title: titulo.value,
+  text: cuerpo.value,
   area: area.value,
   dueAt: fromLocalTime(cuando.value),
 }));
@@ -41,7 +42,9 @@ const listo = computed(() => isReady(nota.value));
 
 const redaccion = composer(datos.crearNota);
 function guardar() {
-  if (redaccion.save(nota.value)) ir(enlace('notas'));
+  if (!redaccion.save(nota.value)) return;
+  ignorarToques();
+  ir(enlace('notas'));
 }
 function cancelar() {
   redaccion.cancel();

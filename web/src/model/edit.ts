@@ -28,21 +28,26 @@ export const deleteNote = (note: Json, now: number): Del => ({
 
 export interface NewNote {
   type: Exclude<NoteType, 'voice'>;
+  title: string;
   text: string;
   area: string;
   dueAt: number;
 }
 
-/// With every field Note::toJson() writes. The first line is the title; the rest,
-/// the body or the items.
+/// With every field Note::toJson() writes. Without a title, the first line is the
+/// title and leaves the text; a list keeps all its lines as items, and is named as the
+/// desktop names its own.
 export function createNote(n: NewNote, id: string, now: number): Put {
-  const [title = '', ...rest] = n.text.trim().split('\n');
   const list = n.type === 'check';
+  const lines = n.text.split('\n').map((l) => l.trimEnd());
+  while (lines.length && !lines[0]) lines.shift();
+  const title = n.title.trim() || (list ? 'Nueva lista' : (lines.shift() ?? '').trim());
+  while (lines.length && !lines[0]) lines.shift();
   const element: Json = {
     id,
     type: n.type,
-    title: title.trim(),
-    body: list ? '' : rest.join('\n').trim(),
+    title,
+    body: list ? '' : lines.join('\n').trimEnd(),
     audio: '',
     durationMs: 0,
     ...dueFields(n.type === 'reminder' ? n.dueAt : 0, 'once'),
@@ -51,7 +56,7 @@ export function createNote(n: NewNote, id: string, now: number): Put {
     peaks: [],
     level: -1,
     items: list
-      ? rest.map((t) => t.trim()).filter(Boolean).map((text) => ({ text, done: false }))
+      ? lines.map((t) => t.trim()).filter(Boolean).map((text) => ({ text, done: false }))
       : [],
     links: [],
     ...areaField(n.area),
