@@ -41,7 +41,9 @@ export function loadGis(): Promise<void> {
 
 /// Must be called straight from a click handler, with loadGis() already done.
 /// The promise may never settle: iOS can lose the popup's answer.
-export function requestToken(clientId: string): Promise<string> {
+///
+/// `account` is the one used last: Google then skips the account chooser.
+export function requestToken(clientId: string, account: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const client = google.accounts.oauth2.initTokenClient({
       client_id: clientId,
@@ -49,7 +51,7 @@ export function requestToken(clientId: string): Promise<string> {
       // The desktop client of this same project may hold Calendar scopes: this
       // token must not inherit them.
       include_granted_scopes: false,
-      prompt: 'select_account',
+      ...(account ? { prompt: '', login_hint: account } : { prompt: 'select_account' }),
       callback: (response) => {
         if (response.error)
           reject(

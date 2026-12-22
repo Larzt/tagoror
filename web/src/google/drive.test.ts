@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Drive, DriveError, noteTitles } from './drive';
+import { Drive, DriveError } from './drive';
 
 type Handler = (url: URL) => Response | Promise<Response>;
 
@@ -49,21 +49,14 @@ describe('findRoot', () => {
   });
 });
 
-describe('findFile', () => {
-  it('sigue las páginas del listado, aunque una venga vacía', async () => {
+describe('list', () => {
+  it('sigue las páginas, aunque una venga vacía, y no esconde los repetidos', async () => {
     const { drive } = fake((url) =>
       url.searchParams.get('pageToken') === 'p2'
-        ? files({ id: 'n', name: 'notes.json' })
+        ? files({ id: '1', name: 'notes.json' }, { id: '2', name: 'notes.json' })
         : Response.json({ files: [], nextPageToken: 'p2' }),
     );
-    expect((await drive.findFile('c1', 'notes.json')).id).toBe('n');
-  });
-
-  it('avisa si falta o si está repetido', async () => {
-    const none = fake(() => files({ id: 'x', name: 'events.json' })).drive;
-    expect(await codeOf(none.findFile('c1', 'notes.json'))).toBe('falta-archivo');
-    const two = fake(() => files({ id: '1', name: 'notes.json' }, { id: '2', name: 'notes.json' }));
-    expect(await codeOf(two.drive.findFile('c1', 'notes.json'))).toBe('archivo-repetido');
+    expect((await drive.list('c1')).get('notes.json')?.map((f) => f.id)).toEqual(['1', '2']);
   });
 });
 
@@ -107,19 +100,5 @@ describe('errores de red y de Google', () => {
     });
     const { drive } = fake(() => new Response(cut));
     expect(await codeOf(drive.readJson({ id: 'n', name: 'notes.json' }))).toBe('sin-conexion');
-  });
-});
-
-describe('noteTitles', () => {
-  it('respeta el orden y nombra las notas sin título', () => {
-    expect(noteTitles({ notes: [{ title: 'Uno' }, { title: '  ' }, {}] })).toEqual([
-      'Uno',
-      'Sin título',
-      'Sin título',
-    ]);
-  });
-
-  it('sin lista de notas, el archivo es ilegible', () => {
-    expect(() => noteTitles({})).toThrow(DriveError);
   });
 });

@@ -1,6 +1,8 @@
 /// Read-only access to the Tagoror folder in Drive. Every request is a GET: the
 /// desktop app creates the folder when it is missing, this one never does.
 
+import { isObject, type Json } from '../model/json';
+
 const API = 'https://www.googleapis.com/drive/v3';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const ROOT_FOLDER = 'Tagoror';
@@ -26,13 +28,9 @@ export class DriveError extends Error {
 export interface DriveFile {
   id: string;
   name: string;
+  md5Checksum?: string;
   modifiedTime?: string;
-}
-
-export type JsonObject = Record<string, unknown>;
-
-export function isObject(v: unknown): v is JsonObject {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
+  mimeType?: string;
 }
 
 export class Drive {
@@ -61,21 +59,19 @@ export class Drive {
     throw new DriveError('carpeta-no-visible', String(visible.length));
   }
 
-  /// Drive allows repeated names, so finding two is an error and not a choice.
-  async findFile(folderId: string, name: string): Promise<DriveFile> {
-    const all = await this.query(`'${folderId}' in parents and trashed = false`);
-    const found = all.filter((f) => f.name === name);
-    if (found.length > 1) throw new DriveError('archivo-repetido', name);
-    if (!found[0]) throw new DriveError('falta-archivo', name);
-    return found[0];
+  /// What a folder holds, by name. Drive allows repeated names, so each one has a
+  /// list: which of two is the good one is not for this code to guess.
+  async list(folderId: string): Promise<Map<string, DriveFile[]>> {
+    const out = new Map<string, DriveFile[]>();
+    for (const f of await this.query(`'${folderId}' in parents and trashed = false`))
+      out.set(f.name, [...(out.get(f.name) ?? []), f]);
+    return out;
   }
 
   /// The parsed file. Anything that is not a readable JSON object is an error,
   /// never an empty file.
-  async readJson(file: DriveFile): Promise<JsonObject> {
-    const bytes = await this.get(`/files/${encodeURIComponent(file.id)}`, { alt: 'media' }, (r) =>
-      r.arrayBuffer(),
-    );
+  async readJson(file: DriveFile): Promise<Json> {
+    const bytes = await this.download(file);
     let value: unknown;
     try {
       value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -86,13 +82,19 @@ export class Drive {
     return value;
   }
 
+  download(file: DriveFile): Promise<ArrayBuffer> {
+    return this.get(`/files/${encodeURIComponent(file.id)}`, { alt: 'media' }, (r) =>
+      r.arrayBuffer(),
+    );
+  }
+
   private async query(q: string): Promise<DriveFile[]> {
     const out: DriveFile[] = [];
     let pageToken = '';
     do {
       const params: Record<string, string> = {
         q,
-        fields: 'nextPageToken,files(id,name,modifiedTime)',
+        fields: 'nextPageToken,files(id,name,md5Checksum,modifiedTime,mimeType)',
         spaces: 'drive',
         pageSize: '1000',
       };
@@ -105,7 +107,7 @@ export class Drive {
     return out;
   }
 
-  private async json(path: string, params: Record<string, string>): Promise<JsonObject> {
+  private async json(path: string, params: Record<string, string>): Promise<Json> {
     const value: unknown = await this.get(path, params, (r) => r.json());
     if (!isObject(value)) throw new DriveError('google-error', 'respuesta inesperada');
     return value;
@@ -133,13 +135,4 @@ export class Drive {
     const error = isObject(body) && isObject(body.error) ? body.error : {};
     throw new DriveError('google-error', String(error.message ?? response.status));
   }
-}
-
-/// The notes' titles, in the file's order.
-export function noteTitles(root: JsonObject): string[] {
-  if (!Array.isArray(root.notes)) throw new DriveError('json-ilegible', 'notes.json');
-  return root.notes.map((n: unknown) => {
-    const title = isObject(n) && typeof n.title === 'string' ? n.title.trim() : '';
-    return title || 'Sin título';
-  });
 }
