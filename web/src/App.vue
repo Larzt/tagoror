@@ -1,227 +1,163 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
-import { useAcceso } from './stores/acceso';
+import { computed, onMounted, ref } from 'vue';
+import { clock, duration, isPaused } from './model/tracking';
+import { useDatos } from './stores/datos';
+import Icono, { type NombreIcono } from './ui/Icono.vue';
+import { detalle, enlace, seccion } from './ui/ruta';
+import { ahora } from './ui/tiempo';
+import Colecciones from './views/Colecciones.vue';
+import Inicio from './views/Inicio.vue';
+import Mas from './views/Mas.vue';
+import Nota from './views/Nota.vue';
+import Notas from './views/Notas.vue';
+import Planner from './views/Planner.vue';
+import Seguimiento from './views/Seguimiento.vue';
 
-const acceso = useAcceso();
-onMounted(acceso.preparar);
+const TABS: { id: string; nombre: string; icono: NombreIcono }[] = [
+  { id: 'notas', nombre: 'Notas', icono: 'notas' },
+  { id: 'planner', nombre: 'Planner', icono: 'planner' },
+  { id: 'seguimiento', nombre: 'Seguimiento', icono: 'seguimiento' },
+  { id: 'colecciones', nombre: 'Colecciones', icono: 'colecciones' },
+  { id: 'mas', nombre: 'Más', icono: 'mas' },
+];
+const VIEWS: Record<string, object> = { planner: Planner, seguimiento: Seguimiento, colecciones: Colecciones };
 
-const logo = `${import.meta.env.BASE_URL}tagoror.svg`;
-const instalada =
-  matchMedia('(display-mode: standalone)').matches ||
-  (navigator as Navigator & { standalone?: boolean }).standalone === true;
+const datos = useDatos();
+const hayVersion = ref(false);
+const actual = computed(() => (TABS.some((t) => t.id === seccion.value) ? seccion.value : 'notas'));
+const nota = computed(() => (actual.value === 'notas' ? detalle.value : ''));
+const enMarcha = computed(() => datos.abiertas[0]);
+/// Hours and minutes: the tab has no room for the seconds.
+const reloj = computed(() =>
+  enMarcha.value ? clock(duration(enMarcha.value, ahora.value)).slice(0, -3) : '',
+);
 
-const textoBoton = computed(() => {
-  if (acceso.estado === 'leyendo') return 'Leyendo tus notas…';
-  if (acceso.estado === 'esperando') return 'Esperando a Google… Reintentar';
-  if (acceso.lectura && !acceso.conectado) return 'Volver a conectar';
-  return 'Conectar con Google Drive';
+onMounted(() => {
+  void datos.preparar();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') datos.refrescar();
+  });
+  addEventListener('online', () => datos.refrescar());
+
+  if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+    // Only a change of version is worth a notice, not the first install.
+    const first = !navigator.serviceWorker.controller;
+    let seen = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!first || seen) hayVersion.value = true;
+      seen = true;
+    });
+    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
+  }
 });
-
-const modificado = computed(() => {
-  const when = acceso.lectura?.modificado;
-  return when
-    ? new Date(when).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })
-    : 'desconocido';
-});
+const recargar = () => location.reload();
 </script>
 
 <template>
-  <main :class="{ inicio: !acceso.lectura }">
-    <template v-if="!acceso.lectura">
-      <img :src="logo" alt="Tagoror" width="104" height="104" />
-      <h1>Tus notas del ordenador, en el móvil</h1>
-      <p class="lead">Entra con la cuenta de Google que usas en Tagoror y aparecerán aquí.</p>
-      <div class="hueco"></div>
-    </template>
-
-    <header v-else>
-      <h1>Notas</h1>
-      <dl>
-        <dt>Cuenta</dt>
-        <dd>{{ acceso.lectura.cuenta }}</dd>
-        <dt>notes.json</dt>
-        <dd>{{ acceso.lectura.titulos.length }} notas · {{ modificado }}</dd>
-        <dt>Abierta</dt>
-        <dd>{{ instalada ? 'como app instalada' : 'en el navegador' }}</dd>
-      </dl>
-    </header>
-
-    <p v-if="acceso.error" class="error" role="alert">{{ acceso.error }}</p>
-
-    <button
-      v-if="!acceso.conectado"
-      class="principal"
-      :disabled="!acceso.puedeConectar"
-      @click="acceso.conectar"
-    >
-      {{ textoBoton }}
+  <Inicio v-if="datos.cargado && !datos.hayDatos" />
+  <div v-else-if="datos.cargado" class="app">
+    <button v-if="hayVersion" class="version" @click="recargar">
+      Hay una versión nueva. Toca para actualizar.
     </button>
-    <button
-      v-else
-      class="secundario"
-      :disabled="acceso.estado === 'leyendo'"
-      @click="acceso.leer"
-    >
-      {{ acceso.estado === 'leyendo' ? 'Leyendo tus notas…' : 'Volver a leer' }}
-    </button>
-
-    <template v-if="!acceso.lectura">
-      <p class="nota">
-        Tagoror solo ve los archivos que él mismo ha creado, nada más de tu Drive. Esta prueba solo
-        lee: no cambia nada.
-      </p>
-      <div v-if="!instalada" class="instalar">
-        <svg
-          aria-hidden="true"
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="#8fabff"
-          stroke-width="1.9"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M12 15V3M8 6.6 12 3l4 3.6M8 10H6v11h12V10h-2" />
-        </svg>
-        <p>
-          Para tenerlo como una app: <strong>Compartir</strong> y luego
-          <strong>Añadir a pantalla de inicio</strong>.
-        </p>
-      </div>
-    </template>
-
-    <ul v-else>
-      <li v-for="(titulo, i) in acceso.lectura.titulos" :key="i">{{ titulo }}</li>
-    </ul>
-  </main>
+    <div class="contenido">
+      <Nota v-if="nota" :id="nota" :key="nota" />
+      <KeepAlive>
+        <Notas v-if="actual === 'notas' && !nota" />
+      </KeepAlive>
+      <KeepAlive>
+        <!-- With v-if alone every section gets the same key, and KeepAlive the first one. -->
+        <component :is="VIEWS[actual]" v-if="VIEWS[actual]" :key="actual" />
+      </KeepAlive>
+      <Mas v-if="actual === 'mas'" :pagina="detalle" />
+    </div>
+    <nav v-if="!nota" aria-label="Principal">
+      <a
+        v-for="t in TABS"
+        :key="t.id"
+        :href="enlace(t.id)"
+        :aria-current="t.id === actual ? 'page' : undefined"
+        :aria-label="t.nombre"
+      >
+        <span><Icono :nombre="t.icono" :lado="22" /></span>
+        <small v-if="t.id === 'seguimiento' && enMarcha" class="reloj">
+          <i :class="{ pausa: isPaused(enMarcha) }"></i>{{ reloj }}
+        </small>
+        <small v-else>{{ t.nombre }}</small>
+      </a>
+    </nav>
+  </div>
 </template>
 
 <style scoped>
-main {
-  max-width: 480px;
-  min-height: 100dvh;
+.app {
+  height: 100%;
+  max-width: 560px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 24px);
 }
-main.inicio {
-  padding: calc(env(safe-area-inset-top) + 72px) 28px calc(env(safe-area-inset-bottom) + 24px);
-}
-h1 {
-  margin: 0;
-  font-size: 28px;
-  line-height: 36px;
-  font-weight: 600;
-  text-wrap: balance;
-}
-.inicio h1 {
-  margin-top: 32px;
-  font-size: 32px;
-  line-height: 39px;
-}
-.lead {
-  margin: 14px 0 0;
-  font-size: 17px;
-  line-height: 26px;
-  color: var(--text);
-}
-.hueco {
+.contenido {
   flex: 1;
-  min-height: 32px;
+  min-height: 0;
 }
-.principal,
-.secundario {
+.version {
   flex: none;
-  width: 100%;
-  min-height: 54px;
+  padding: calc(env(safe-area-inset-top) + 12px) 16px 12px;
   border: 0;
-  border-radius: 14px;
   background: var(--accent);
   color: var(--on-accent);
-  font-size: 17px;
-  font-weight: 600;
-}
-.secundario {
-  min-height: 48px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--fg);
-}
-button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-.nota {
-  margin: 14px 0 0;
   font-size: 14px;
-  line-height: 21px;
-  color: var(--soft);
-}
-.error {
-  margin: 0 0 16px;
-  padding: 14px 16px;
-  border: 1px solid rgba(255, 122, 107, 0.5);
-  border-radius: 14px;
-  background: #2a1d1d;
-  color: var(--alert);
-  font-size: 15px;
-  line-height: 22px;
-  overflow-wrap: anywhere;
-}
-.instalar {
-  display: flex;
-  gap: 14px;
-  margin-top: 24px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--card);
-}
-.instalar svg {
-  flex: none;
-}
-.instalar p {
-  margin: 0;
-  font-size: 15px;
-  line-height: 22px;
-  color: #d4d6db;
-}
-strong {
   font-weight: 600;
 }
-dl {
+nav {
+  flex: none;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px 14px;
-  margin: 12px 0 18px;
-  font: 400 12px/18px 'IBM Plex Mono', monospace;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 8px 6px max(env(safe-area-inset-bottom), 10px);
+  border-top: 1px solid var(--line);
 }
-dt {
-  color: var(--muted);
-}
-dd {
-  margin: 0;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-ul {
+nav a {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin: 16px 0 0;
-  padding: 0;
-  list-style: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--tab);
 }
-li {
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--card);
-  font-size: 17px;
-  line-height: 24px;
+nav a > span {
+  width: 56px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 15px;
+}
+nav small {
+  font-size: 12px;
+  line-height: 16px;
+}
+nav a[aria-current] {
+  color: var(--fg);
+}
+nav a[aria-current] > span {
+  background: rgba(124, 156, 255, 0.2);
+  color: var(--accent);
+}
+nav a[aria-current] small {
   font-weight: 600;
-  overflow-wrap: anywhere;
+}
+.reloj {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+  color: var(--fg);
+}
+.reloj i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6f9bff;
+}
+.reloj i.pausa {
+  background: var(--muted);
 }
 </style>
