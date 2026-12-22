@@ -56,6 +56,15 @@ body {
 #app {
   height: 100dvh;
 }
+/* Installed on iOS, 100% and 100dvh leave out the status bar although the page
+   goes under it, and the tabs end up that much above the bottom. 100vh is the
+   whole screen, and there are no browser bars to make room for. */
+@media (display-mode: standalone) {
+  html,
+  #app {
+    height: 100vh;
+  }
+}
 a {
   color: var(--link);
   text-decoration: none;

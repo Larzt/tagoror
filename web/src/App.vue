@@ -113,7 +113,8 @@ nav {
   flex: none;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  padding: 8px 6px max(env(safe-area-inset-bottom), 10px);
+  /* The home indicator only needs part of its margin: the labels go closer. */
+  padding: 8px 6px max(env(safe-area-inset-bottom) - 12px, 10px);
   border-top: 1px solid var(--line);
 }
 nav a {
