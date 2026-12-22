@@ -1,0 +1,48 @@
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-weight: 400;
+  font-display: swap;
+  src: url('../../fonts/plex/IBMPlexSans-Regular.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-weight: 600;
+  font-display: swap;
+  src: url('../../fonts/plex/IBMPlexSans-SemiBold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-weight: 400;
+  font-display: swap;
+  src: url('../../fonts/plex/IBMPlexMono-Regular.ttf') format('truetype');
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #13161b;
+  --fg: #e9eaee;
+  --text: #b4bac6;
+  --soft: #a6abb5;
+  --muted: #8b909a;
+  --accent: #7c9cff;
+  --on-accent: #0c1222;
+  --alert: #ff7a6b;
+  --line: rgba(255, 255, 255, 0.09);
+  --card: rgba(255, 255, 255, 0.045);
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: 'IBM Plex Sans', sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
