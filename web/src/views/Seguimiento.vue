@@ -16,7 +16,8 @@ import {
   totals,
   words,
 } from '../model/tracking';
-import { forgottenEnd, lastProject, recentTasks, span } from '../model/session';
+import { fromLocalTime, localTime } from '../model/edit';
+import { closedLength, forgottenEnd, lastProject, recentTasks, span } from '../model/session';
 import { useDatos } from '../stores/datos';
 import { recordarDesplazamiento } from '../ui/desplazamiento';
 import { dejadas, dejar } from '../ui/dejadas';
@@ -42,12 +43,18 @@ const proyecto = (s: Session) => projectOf(datos.proyectos, s.project);
 
 /// As on the desktop, the one that started last. Any other was forgotten elsewhere.
 const actual = computed(() => datos.abiertas[0]);
+/// The end typed for each; without one, the proposal.
+const finales = ref<Record<string, string>>({});
 const olvidadas = computed(() =>
   datos.abiertas.slice(1).map((s) => {
-    const end = forgottenEnd(s, actual.value!);
+    const proposal = forgottenEnd(s, actual.value!);
+    const typed = finales.value[s.id];
+    const end = typed === undefined ? proposal : fromLocalTime(typed);
     const day = dayOf(end);
     const at = `${day === hoy.value ? '' : `el ${shortDate(day, hoy.value)} `}a las ${timeLabel(end)}`;
-    return { s, end, at, ask: datos.seguimientoEditable && !dejadas.value.includes(s.id) };
+    const field = typed ?? localTime(proposal);
+    const ms = closedLength(s, end, ahora.value);
+    return { s, end, at, field, ms, proposal, ask: datos.seguimientoEditable && !dejadas.value.includes(s.id) };
   }),
 );
 
@@ -174,11 +181,29 @@ const proyectos = computed(() =>
             <p>
               También sigue {{ isPaused(o.s) ? 'abierta, en pausa,' : 'en marcha' }} desde
               {{ dayOf(o.s.start) === hoy ? '' : `el ${shortDate(dayOf(o.s.start), hoy)} a ` }}las
-              {{ timeLabel(o.s.start) }}. ¿La cierras donde {{ o.end < actual!.start ? 'empezó su pausa' : `empezó «${actual!.task}»` }}?
+              {{ timeLabel(o.s.start) }}. Se propone cerrarla donde
+              {{ o.proposal < actual!.start ? 'empezó su pausa' : `empezó «${actual!.task}»` }}.
+            </p>
+            <label class="fin">
+              Fin
+              <input
+                type="datetime-local"
+                :value="o.field"
+                @input="finales[o.s.id] = ($event.target as HTMLInputElement).value"
+              />
+            </label>
+            <p :class="{ mal: o.ms < 0 }">
+              {{
+                o.ms < 0
+                  ? 'Esa hora no vale: tiene que ir después del inicio y sus pausas, y no puede ser futura.'
+                  : `Quedará en ${words(o.ms)}.`
+              }}
             </p>
             <div class="botones">
               <button class="secundario" @click="dejar(o.s.id, true)">Dejarla</button>
-              <button class="secundario fuerte" @click="cerrar(o.s.id, o.end)">Cerrarla {{ o.at }}</button>
+              <button class="secundario fuerte" :disabled="o.ms < 0" @click="cerrar(o.s.id, o.end)">
+                {{ o.ms < 0 ? 'Cerrarla' : `Cerrarla ${o.at}` }}
+              </button>
             </div>
           </template>
           <button
@@ -390,6 +415,28 @@ const proyectos = computed(() =>
   font-size: 14px;
   line-height: 21px;
   color: var(--body);
+}
+.fin {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 14px;
+  color: var(--soft);
+}
+.fin input {
+  flex: 1;
+  min-width: 0;
+  height: 46px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--card);
+  color: var(--fg);
+  font-size: 16px;
+}
+.olvidada .mal {
+  color: var(--alert);
 }
 .lleva {
   font: 400 14px var(--mono);

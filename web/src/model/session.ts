@@ -37,7 +37,16 @@ export function stopPatch(raw: Json, now: number): Json {
 /// where its own pause began if that was before.
 export const forgottenEnd = (old: Session, current: Session): number =>
   Math.max(old.start, isPaused(old) ? Math.min(old.pauseStart, current.start) : current.start);
-export const closeAt = (end: number): Json => ({ end, pauseStart: 0 });
+/// Closed at the hour chosen on the phone. If it was stopped elsewhere meanwhile, that
+/// end stays.
+export const closePatch = (raw: Json, end: number): Json =>
+  running(raw) ? { end: Math.max(end, timesOf(raw).start), pauseStart: 0 } : {};
+/// What it would last, or -1 if it cannot end then: it is still to come, or there is
+/// nothing left of the session.
+export function closedLength(s: Session, end: number, now: number): number {
+  const ms = end - s.start - s.paused;
+  return end <= now && ms > 0 ? ms : -1;
+}
 
 /// Panel::startTracking(): what runs stops and this starts, with the project's rate.
 export function startSession(

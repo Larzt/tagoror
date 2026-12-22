@@ -26,7 +26,7 @@ import {
 } from '../model/merge';
 import { readAreas, readNotes } from '../model/notes';
 import {
-  closeAt,
+  closePatch,
   newSession,
   pausePatch,
   resumePatch,
@@ -383,7 +383,7 @@ export const useDatos = defineStore('datos', () => {
   const pausarSesion = (id: string) => cambiarSesion(id, pausePatch);
   const reanudarSesion = (id: string) => cambiarSesion(id, resumePatch);
   const detenerSesion = (id: string) => cambiarSesion(id, stopPatch);
-  const cerrarSesion = (id: string, end: number) => cambiarSesion(id, () => closeAt(end));
+  const cerrarSesion = (id: string, end: number) => cambiarSesion(id, (raw) => closePatch(raw, end));
   const proyectoDe = (id: string) => proyectos.value.find((p) => p.id === id);
   function iniciarSesion(task: string, project: string) {
     if (!seguimientoEditable.value) return;

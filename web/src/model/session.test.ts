@@ -3,7 +3,7 @@ import { addPages, pagePatch, ratingPatch, readCollections, statePatch } from '.
 import type { Json } from './json';
 import type { Put } from './merge';
 import {
-  closeAt, draftOf, draftPatch, emptyDraft, forgottenEnd, isValid, lastProject, lasts, newSession, overlap,
+  closedLength, closePatch, draftOf, draftPatch, emptyDraft, forgottenEnd, isValid, lastProject, lasts, newSession, overlap,
   pausePatch, rateFor, recentTasks, resumePatch, startSession, stopPatch, withDuration, withTimes,
 } from './session';
 import { duration, type Project, readSessions } from './tracking';
@@ -75,7 +75,21 @@ describe('dos en marcha', () => {
     expect(forgottenEnd(one(raw()), one(now))).toBe(at(10, 32));
     expect(forgottenEnd(one(raw({ pauseStart: at(10) })), one(now))).toBe(at(10));
     expect(forgottenEnd(one(raw({ pauseStart: at(11) })), one(now))).toBe(at(10, 32));
-    expect(closeAt(at(10))).toEqual({ end: at(10), pauseStart: 0 });
+  });
+  it('se cierra a la hora elegida, no a la actual', () => {
+    expect(closePatch(raw(), at(9, 50))).toEqual({ end: at(9, 50), pauseStart: 0 });
+    expect(closePatch(raw({ pauseStart: at(9, 30) }), at(9, 50))).toEqual({ end: at(9, 50), pauseStart: 0 });
+  });
+  it('si se detuvo en otro equipo mientras tanto, conserva ese fin', () => {
+    expect(closePatch(raw({ end: at(9, 40) }), at(9, 50))).toEqual({});
+  });
+  it('dice cuánto quedará, y no admite un fin futuro ni sin tiempo trabajado', () => {
+    const s = one(raw({ paused: 10 * MIN }));
+    expect(closedLength(s, at(10), at(11))).toBe(50 * MIN);
+    expect(closedLength(s, at(11, 1), at(11))).toBe(-1);
+    expect(closedLength(s, at(9, 10), at(11))).toBe(-1);
+    expect(closedLength(s, at(8), at(11))).toBe(-1);
+    expect(closedLength(s, 0, at(11))).toBe(-1);
   });
 });
 
