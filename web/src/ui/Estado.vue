@@ -13,8 +13,11 @@ const cuando = computed(() => {
   const day = dayOf(datos.leidoEn);
   return day === hoy.value ? timeLabel(datos.leidoEn) : relativeDay(day, hoy.value).toLowerCase();
 });
-const bien = computed(() => datos.conectado && !datos.error && !datos.avisos.length);
-const texto = computed(() => (datos.estado === 'leyendo' ? 'leyendo…' : cuando.value));
+const bien = computed(() => datos.conectado && !datos.error && !datos.avisos.length && !datos.pendientes);
+const texto = computed(() => {
+  if (datos.estado === 'leyendo') return datos.pendientes ? 'subiendo…' : 'leyendo…';
+  return datos.pendientes ? `${datos.pendientes} sin subir` : cuando.value;
+});
 </script>
 
 <template>

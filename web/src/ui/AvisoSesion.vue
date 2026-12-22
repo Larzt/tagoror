@@ -11,13 +11,20 @@ const datos = useDatos();
       <Icono nombre="nube" />
       <div>
         <h2>Vuelve a conectar con Drive</h2>
-        <p>Mientras tanto ves lo último que se guardó en el móvil.</p>
+        <p v-if="datos.pendientes">
+          {{ datos.pendientes === 1 ? 'Hay 1 cambio guardado' : `Hay ${datos.pendientes} cambios guardados` }}
+          en el móvil. Se subirán al conectar.
+        </p>
+        <p v-else>Mientras tanto ves lo último que se guardó en el móvil.</p>
       </div>
     </div>
     <button @click="datos.conectar">
       {{ datos.estado === 'esperando' ? 'Esperando a Google… Reintentar' : 'Conectar' }}
     </button>
   </section>
+  <p v-if="datos.modo === 'pruebas'" class="pruebas">
+    Modo de pruebas: ves y cambias la copia de Tagoror-pruebas, no tus notas.
+  </p>
   <p v-if="datos.error" class="error" role="alert">{{ datos.error }}</p>
   <p v-for="a in datos.avisos" :key="a" class="error" role="alert">
     {{ a }} Se ve lo último que se pudo leer.
@@ -60,6 +67,10 @@ button {
   color: #1d1405;
   font-size: 15px;
   font-weight: 600;
+}
+.pruebas {
+  margin: 0 4px;
+  color: var(--amber);
 }
 .error {
   margin: 0;

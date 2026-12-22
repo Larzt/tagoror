@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Op } from '../model/merge';
 import * as db from './db';
 
 const file = (name: string, md5: string) => ({ name, md5, root: { notes: [], futuro: [1] } });
@@ -13,6 +14,7 @@ describe('caché local', () => {
     expect(await db.load()).toEqual({
       files: [file('notes.json', '1')],
       meta: { account: 'a@example.com', readAt: 5 },
+      ops: [],
     });
   });
 
@@ -37,5 +39,58 @@ describe('caché local', () => {
     await db.keepImages(new Set(['b.png']));
     expect(await db.image('a.png')).toBeUndefined();
     expect((await db.image('b.png'))?.type).toBe('image/png');
+  });
+
+  it('guarda los cambios sin subir, y no olvida uno posterior al que se subió', async () => {
+    const op = (updated: number): Op => ({ key: 'n:a', kind: 'del', updated, sent: 0 });
+    await db.saveOps([op(1)]);
+    await db.saveOps([op(2)]);
+    await db.saveOps([], [op(1)]);
+    expect((await db.load()).ops).toEqual([op(2)]);
+    await db.saveOps([], [op(2)]);
+    expect((await db.load()).ops).toEqual([]);
+  });
+
+  it('actualiza la base de la fase 2 sin perder lo guardado', async () => {
+    await db.load();
+    vi.resetModules();
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    await new Promise<void>((resolve) => {
+      const request = indexedDB.open('tagoror', 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('files', { keyPath: 'name' }).put(file('notes.json', '1'));
+        request.result.createObjectStore('images', { keyPath: 'name' });
+        request.result.createObjectStore('meta').put({ account: 'a', readAt: 1 }, 'meta');
+      };
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+    });
+    const fresh = await import('./db');
+    expect(await fresh.load()).toEqual({
+      files: [file('notes.json', '1')],
+      meta: { account: 'a', readAt: 1 },
+      ops: [],
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it('espera un momento a que la versión anterior suelte la base', async () => {
+    vi.resetModules();
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    const old = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open('tagoror', 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('files', { keyPath: 'name' }).put(file('notes.json', '1'));
+        request.result.createObjectStore('images', { keyPath: 'name' });
+        request.result.createObjectStore('meta');
+      };
+      request.onsuccess = () => resolve(request.result);
+    });
+    const loading = (await import('./db')).load();
+    setTimeout(() => old.close(), 50);
+    expect((await loading).files).toHaveLength(1);
+    vi.unstubAllGlobals();
   });
 });

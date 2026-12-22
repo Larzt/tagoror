@@ -34,8 +34,8 @@ const boton = computed(() =>
       {{ boton }}
     </button>
     <p class="nota">
-      Tagoror solo ve los archivos que él mismo ha creado, nada más de tu Drive. Por ahora el móvil
-      solo lee: para cambiar algo, usa el ordenador.
+      Tagoror solo ve los archivos que él mismo ha creado, nada más de tu Drive. Al empezar
+      solo lee: tú decides cuándo editar desde aquí.
     </p>
     <div v-if="!instalada" class="instalar">
       <svg

@@ -1,9 +1,9 @@
 // Only the app's own files, to open it without a connection. Anything else, and
 // Google above all, goes to the network without passing through here.
 const PREFIX = 'tagoror-app-';
-const CACHE = PREFIX + '82daa866f242';
-const ENTRY = 'assets/index-BnqVW81F.js';
-const FILES = ["assets/IBMPlexMono-Regular-CaE70L_R.ttf","assets/IBMPlexSans-Regular-Bl2SjS7V.ttf","assets/IBMPlexSans-SemiBold-B9auKknr.ttf","assets/index-BVk1JAQ0.css","assets/index-BnqVW81F.js","IBM-Plex-OFL.txt","icon-180.png","icon-192.png","icon-512.png","manifest.webmanifest","tagoror.svg"];
+const CACHE = PREFIX + 'fd60eddf5d23';
+const ENTRY = 'assets/index-B3JEq7Hs.js';
+const FILES = ["assets/IBMPlexMono-Regular-CaE70L_R.ttf","assets/IBMPlexSans-Regular-Bl2SjS7V.ttf","assets/IBMPlexSans-SemiBold-B9auKknr.ttf","assets/index-B3JEq7Hs.js","assets/index-CwRNp3k2.css","IBM-Plex-OFL.txt","icon-180.png","icon-192.png","icon-512.png","manifest.webmanifest","tagoror.svg"];
 const BASE = new URL('./', self.location).href;
 const KNOWN = new Set(FILES.map((f) => BASE + f));
 

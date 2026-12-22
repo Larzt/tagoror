@@ -1,5 +1,5 @@
 import { isObject, type Json } from '../model/json';
-import { type Drive, DriveError, type DriveErrorCode, type DriveFile } from './drive';
+import { type Drive, DriveError, type DriveErrorCode, type DriveFile, ROOT_FOLDER } from './drive';
 
 /// One read of the synced files. No writes, here or in Drive: the caller keeps
 /// what comes back.
@@ -23,7 +23,6 @@ export interface Problem {
   code: DriveErrorCode;
 }
 export interface Pulled {
-  folderId: string;
   listing: Map<string, DriveFile[]>;
   /// Only those that changed.
   files: Cached[];
@@ -31,14 +30,27 @@ export interface Pulled {
   problems: Problem[];
 }
 
-export async function pull(drive: Drive, cached: ReadonlyMap<string, Cached>): Promise<Pulled> {
-  const folder = await drive.findRoot();
+/// A file, checked: without its list it is damaged, not empty.
+export async function readFile(drive: Drive, file: DriveFile): Promise<Cached> {
+  const root = await drive.readJson(file);
+  const list = root[FILES[file.name]!];
+  if (!Array.isArray(list) || !list.every(isObject))
+    throw new DriveError('json-ilegible', file.name);
+  return { name: file.name, md5: file.md5Checksum ?? '', root };
+}
+
+export async function pull(
+  drive: Drive,
+  cached: ReadonlyMap<string, Cached>,
+  folderName = ROOT_FOLDER,
+): Promise<Pulled> {
+  const folder = await drive.findRoot(folderName);
   const listing = await drive.list(folder.id);
   const files: Cached[] = [];
   const problems: Problem[] = [];
 
   await Promise.all(
-    Object.entries(FILES).map(async ([name, list]) => {
+    Object.keys(FILES).map(async (name) => {
       try {
         const [there, another] = listing.get(name) ?? [];
         if (another) throw new DriveError('archivo-repetido', name);
@@ -50,15 +62,12 @@ export async function pull(drive: Drive, cached: ReadonlyMap<string, Cached>): P
         }
         const md5 = there.md5Checksum ?? '';
         if (md5 && cached.get(name)?.md5 === md5) return;
-        const root = await drive.readJson(there);
-        if (!Array.isArray(root[list]) || !(root[list] as unknown[]).every(isObject))
-          throw new DriveError('json-ilegible', name);
-        files.push({ name, md5, root });
+        files.push(await readFile(drive, there));
       } catch (e) {
         if (!(e instanceof DriveError) || e.code === 'token-caducado') throw e;
         problems.push({ name, code: e.code });
       }
     }),
   );
-  return { folderId: folder.id, listing, files, problems };
+  return { listing, files, problems };
 }

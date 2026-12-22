@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { upcoming } from '../model/birthdays';
 import { dayOf, relativeDay, timeLabel } from '../model/dates';
 import { countdown, isRunning, remaining, timerState } from '../model/timers';
+import type { Modo } from '../local/db';
 import { useDatos } from '../stores/datos';
 import AvisoSesion from '../ui/AvisoSesion.vue';
 import Icono, { type NombreIcono } from '../ui/Icono.vue';
@@ -18,6 +19,28 @@ const TITLES: Record<string, string> = {
 };
 const datos = useDatos();
 const confirmando = ref(false);
+const activando = ref(false);
+const MODOS: { id: Modo; nombre: string; detalle: string }[] = [
+  { id: 'lectura', nombre: 'Solo leer', detalle: 'No se escribe nada en Drive.' },
+  {
+    id: 'pruebas',
+    nombre: 'Probar con una copia',
+    detalle: 'Crea la carpeta Tagoror-pruebas con una copia de tus datos. El ordenador no la ve.',
+  },
+  {
+    id: 'real',
+    nombre: 'Editar mis notas',
+    detalle: 'Los cambios llegan al ordenador. Antes del primero se guarda una copia con fecha en Tagoror-copias.',
+  },
+];
+function elegir(modo: Modo) {
+  activando.value = modo === 'real' && datos.modo !== 'real';
+  if (!activando.value) void datos.cambiarModo(modo);
+}
+function activar() {
+  activando.value = false;
+  void datos.cambiarModo('real');
+}
 const titulo = computed(() => TITLES[props.pagina]);
 const proximos = computed(() => upcoming(datos.cumples, hoy.value));
 
@@ -81,7 +104,11 @@ async function olvidar() {
         </nav>
       </template>
       <p class="pie">
-        Por ahora el móvil solo lee. Para crear o cambiar algo, usa Tagoror en el ordenador.
+        {{
+          datos.modo === 'lectura'
+            ? 'Ahora el móvil solo lee. Para cambiar notas aquí, entra en Sincronización.'
+            : 'Aquí se cambian las notas. Lo demás, por ahora, en el ordenador.'
+        }}
       </p>
     </main>
 
@@ -110,16 +137,40 @@ async function olvidar() {
         <dl class="tarjeta">
           <dt>Cuenta</dt><dd>{{ datos.cuenta || 'ninguna' }}</dd>
           <dt>Leído</dt><dd>{{ leido }}</dd>
-          <dt>Modo</dt><dd>solo lectura</dd>
+          <dt>Sin subir</dt><dd>{{ datos.pendientes || 'nada' }}</dd>
         </dl>
         <button
           v-if="datos.conectado"
           class="secundario"
           :disabled="datos.estado === 'leyendo'"
-          @click="datos.leer"
+          @click="datos.leer()"
         >
-          {{ datos.estado === 'leyendo' ? 'Leyendo…' : 'Volver a leer' }}
+          {{ datos.estado === 'leyendo' ? 'Sincronizando…' : 'Sincronizar ahora' }}
         </button>
+        <h2 class="rotulo">NOTAS EN ESTE MÓVIL</h2>
+        <div class="grupo" role="radiogroup" aria-label="Notas en este móvil">
+          <button
+            v-for="m in MODOS"
+            :key="m.id"
+            role="radio"
+            :aria-checked="datos.modo === m.id"
+            :disabled="!datos.conectado || datos.estado !== 'parado'"
+            @click="elegir(m.id)"
+          >
+            <i></i><span><strong>{{ m.nombre }}</strong><small>{{ m.detalle }}</small></span>
+          </button>
+        </div>
+        <p v-if="!datos.conectado" class="pie">Conecta con Drive para cambiarlo.</p>
+        <section v-if="activando" class="tarjeta">
+          <p class="texto">
+            A partir de ahora, lo que cambies aquí cambia también en el ordenador.
+            {{ datos.modo === 'pruebas' ? 'Lo que has hecho en las pruebas se queda en su carpeta.' : '' }}
+          </p>
+          <div class="botones">
+            <button class="secundario" @click="activando = false">Cancelar</button>
+            <button class="secundario" @click="activar">Activar</button>
+          </div>
+        </section>
         <p class="pie">
           Google pide conectar de nuevo cada vez que abres la app o al cabo de una hora. Hasta
           entonces ves la copia guardada aquí. Las imágenes se guardan la primera vez que las abres.
@@ -130,6 +181,7 @@ async function olvidar() {
         <section v-else class="tarjeta">
           <p class="texto">
             Se borra la copia de este móvil. En Drive y en el ordenador no cambia nada.
+            <strong v-if="datos.pendientes">Se perderán los cambios sin subir: {{ datos.pendientes }}.</strong>
           </p>
           <div class="botones">
             <button class="secundario" @click="confirmando = false">Cancelar</button>
@@ -174,6 +226,30 @@ main > h1 {
 }
 .grupo a + a {
   border-top: 1px solid var(--hair);
+}
+.grupo button {
+  width: 100%;
+  min-height: 62px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.grupo button + button {
+  border-top: 1px solid var(--hair);
+}
+.grupo i {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid #7b808b;
+  border-radius: 50%;
+}
+.grupo button[aria-checked='true'] i {
+  border: 6px solid var(--accent);
 }
 .grupo a > svg:last-child {
   color: var(--muted);

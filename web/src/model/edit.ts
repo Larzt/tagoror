@@ -1,0 +1,138 @@
+import { dateOf, dayOf, timeLabel } from './dates';
+import { type Json, num, objects, str } from './json';
+import { type Del, noteKey, type Put, sameContent } from './merge';
+import type { NoteType } from './notes';
+
+/// Changes to a note, as entries for merge.ts. They work on the raw object, so
+/// every field that is not being changed stays.
+
+/// After the version being edited, even if the computer's clock runs ahead: if not,
+/// an edit made on top of it would lose to it.
+const stamp = (note: Json, now: number): number => Math.max(now, num(note.updated) + 1);
+
+/// `undefined` takes a field out. Null if nothing really changes.
+export function patchNote(note: Json, patch: Json, now: number): Put | null {
+  const element: Json = { ...note, ...patch };
+  for (const [k, v] of Object.entries(patch)) if (v === undefined) delete element[k];
+  if (sameContent(element, note)) return null;
+  element.updated = stamp(note, now);
+  return { key: noteKey(str(note.id)), kind: 'put', updated: num(element.updated), element, sent: 0 };
+}
+
+export const deleteNote = (note: Json, now: number): Del => ({
+  key: noteKey(str(note.id)),
+  kind: 'del',
+  updated: Math.max(now, num(note.updated)),
+  sent: 0,
+});
+
+export interface NewNote {
+  type: Exclude<NoteType, 'voice'>;
+  text: string;
+  area: string;
+  dueAt: number;
+}
+
+/// With every field Note::toJson() writes. The first line is the title; the rest,
+/// the body or the items.
+export function createNote(n: NewNote, id: string, now: number): Put {
+  const [title = '', ...rest] = n.text.trim().split('\n');
+  const list = n.type === 'check';
+  const element: Json = {
+    id,
+    type: n.type,
+    title: title.trim(),
+    body: list ? '' : rest.join('\n').trim(),
+    audio: '',
+    durationMs: 0,
+    ...dueFields(n.type === 'reminder' ? n.dueAt : 0, 'once'),
+    imagesHidden: false,
+    images: [],
+    peaks: [],
+    level: -1,
+    items: list
+      ? rest.map((t) => t.trim()).filter(Boolean).map((text) => ({ text, done: false }))
+      : [],
+    links: [],
+    ...areaField(n.area),
+    updated: now,
+  };
+  if (element.area === undefined) delete element.area;
+  return { key: noteKey(id), kind: 'put', updated: now, element, sent: 0 };
+}
+
+/// Notes in the default area do not store it (Store::setNoteArea()).
+export const areaField = (area: string): Json => ({
+  area: area === 'default' || !area ? undefined : area,
+});
+
+/// A new date rings again. `due` is the label older versions show.
+export function dueFields(at: number, repeat: string): Json {
+  const day = dayOf(at);
+  const label = dateOf(day)
+    .toLocaleDateString('es', { weekday: 'short', day: 'numeric', month: 'short' })
+    .replace(/[.,]/g, '');
+  return {
+    dueAtMs: at,
+    due: at ? `${label} ${timeLabel(at)}` : '',
+    repeat: at ? repeat : 'once',
+    fired: false,
+  };
+}
+
+/// @name Items, by position. What an item has besides its text and mark stays.
+/// @{
+export const setItem = (note: Json, i: number, patch: Json): Json => ({
+  items: objects(note.items).map((item, k) => (k === i ? { ...item, ...patch } : item)),
+});
+export const addItem = (note: Json, text: string): Json => ({
+  items: [...objects(note.items), { text, done: false }],
+});
+export const removeItem = (note: Json, i: number): Json => ({
+  items: objects(note.items).filter((_, k) => k !== i),
+});
+/// @}
+
+/// What the editor holds while a note is being changed.
+export interface Draft {
+  title: string;
+  body: string;
+  area: string;
+  /// As <input type="datetime-local"> wants it, or empty.
+  due: string;
+  repeat: string;
+  /// `raw` is the item it came from, with whatever else it had.
+  items: { text: string; done: boolean; raw: Json }[];
+}
+
+export const localTime = (ms: number): string => (ms > 0 ? `${dayOf(ms)}T${timeLabel(ms)}` : '');
+export const fromLocalTime = (text: string): number => (text && new Date(text).getTime()) || 0;
+
+export const draftOf = (note: Json): Draft => ({
+  title: str(note.title),
+  body: str(note.body),
+  area: str(note.area) || 'default',
+  due: localTime(num(note.dueAtMs)),
+  repeat: str(note.repeat) || 'once',
+  items: objects(note.items).map((raw) => ({ text: str(raw.text), done: raw.done === true, raw })),
+});
+
+/// Only the fields that differ from the note the draft was made from: the others may
+/// have changed elsewhere meanwhile.
+export function draftPatch(base: Json, draft: Draft): Json {
+  const was = draftOf(base);
+  const items = draft.items
+    .filter((i) => i.text.trim() || i.text === i.raw.text)
+    .map(({ raw, text, done }) => ({ ...raw, text, done }));
+  return {
+    ...(draft.title !== was.title ? { title: draft.title.trim() } : {}),
+    ...(draft.body !== was.body ? { body: draft.body } : {}),
+    ...(draft.area !== was.area ? areaField(draft.area) : {}),
+    ...(draft.due !== was.due || (draft.due && draft.repeat !== was.repeat)
+      ? dueFields(fromLocalTime(draft.due), draft.repeat)
+      : {}),
+    ...(sameContent(items, was.items.map(({ raw, text, done }) => ({ ...raw, text, done })))
+      ? {}
+      : { items }),
+  };
+}

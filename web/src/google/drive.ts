@@ -1,11 +1,13 @@
-/// Read-only access to the Tagoror folder in Drive. Every request is a GET: the
-/// desktop app creates the folder when it is missing, this one never does.
+/// Access to the Tagoror folder in Drive. The desktop app creates that folder when
+/// it is missing; this one never does, and it only writes through push.ts.
 
 import { isObject, type Json } from '../model/json';
 
 const API = 'https://www.googleapis.com/drive/v3';
+const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+const FILE_FIELDS = 'id,name,md5Checksum,modifiedTime,mimeType';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
-const ROOT_FOLDER = 'Tagoror';
+export const ROOT_FOLDER = 'Tagoror';
 const TIMEOUT_MS = 60_000;
 
 export type DriveErrorCode =
@@ -16,7 +18,8 @@ export type DriveErrorCode =
   | 'varias-carpetas'
   | 'falta-archivo'
   | 'archivo-repetido'
-  | 'json-ilegible';
+  | 'json-ilegible'
+  | 'cambia-sin-parar';
 
 export class DriveError extends Error {
   constructor(readonly code: DriveErrorCode, detail = '') {
@@ -47,10 +50,15 @@ export class Drive {
     return String(user.emailAddress ?? user.displayName ?? '');
   }
 
-  async findRoot(): Promise<DriveFile> {
-    const found = await this.query(
-      `name = '${ROOT_FOLDER}' and mimeType = '${FOLDER_MIME}' and 'root' in parents and trashed = false`,
+  /// Folders of the root with this name; Drive allows several.
+  folders(name: string): Promise<DriveFile[]> {
+    return this.query(
+      `name = '${name}' and mimeType = '${FOLDER_MIME}' and 'root' in parents and trashed = false`,
     );
+  }
+
+  async findRoot(name = ROOT_FOLDER): Promise<DriveFile> {
+    const found = await this.folders(name);
     if (found.length > 1) throw new DriveError('varias-carpetas', String(found.length));
     if (found[0]) return found[0];
     // Whether anything at all is visible tells "another account or no folder yet"
@@ -88,13 +96,44 @@ export class Drive {
     );
   }
 
+  /// One file as it is now, to know whether it changed since it was read.
+  async stat(file: DriveFile): Promise<DriveFile> {
+    const now = await this.json(`/files/${encodeURIComponent(file.id)}`, {
+      fields: `${FILE_FIELDS},trashed`,
+    });
+    if (now.trashed === true) throw new DriveError('falta-archivo', file.name);
+    return now as unknown as DriveFile;
+  }
+
+  async createFolder(name: string): Promise<DriveFile> {
+    return (await this.json('/files', { fields: FILE_FIELDS }, 'POST', {
+      name,
+      mimeType: FOLDER_MIME,
+    })) as unknown as DriveFile;
+  }
+
+  /// Copied by Drive itself, byte by byte; the original is not touched.
+  async copy(file: DriveFile, name: string, folderId: string): Promise<void> {
+    await this.json(`/files/${encodeURIComponent(file.id)}/copy`, { fields: 'id' }, 'POST', {
+      name,
+      parents: [folderId],
+    });
+  }
+
+  /// Replaces the content. Only push.ts calls it, with something already merged.
+  async writeJson(file: DriveFile, root: Json): Promise<DriveFile> {
+    const url = `${UPLOAD}/files/${encodeURIComponent(file.id)}`;
+    const params = { uploadType: 'media', fields: FILE_FIELDS };
+    return (await this.json(url, params, 'PATCH', root)) as unknown as DriveFile;
+  }
+
   private async query(q: string): Promise<DriveFile[]> {
     const out: DriveFile[] = [];
     let pageToken = '';
     do {
       const params: Record<string, string> = {
         q,
-        fields: 'nextPageToken,files(id,name,md5Checksum,modifiedTime,mimeType)',
+        fields: `nextPageToken,files(${FILE_FIELDS})`,
         spaces: 'drive',
         pageSize: '1000',
       };
@@ -107,8 +146,13 @@ export class Drive {
     return out;
   }
 
-  private async json(path: string, params: Record<string, string>): Promise<Json> {
-    const value: unknown = await this.get(path, params, (r) => r.json());
+  private async json(
+    path: string,
+    params: Record<string, string>,
+    method = 'GET',
+    body?: Json,
+  ): Promise<Json> {
+    const value: unknown = await this.get(path, params, (r) => r.json(), method, body);
     if (!isObject(value)) throw new DriveError('google-error', 'respuesta inesperada');
     return value;
   }
@@ -118,11 +162,18 @@ export class Drive {
     path: string,
     params: Record<string, string>,
     read: (r: Response) => Promise<T>,
+    method = 'GET',
+    body?: Json,
   ): Promise<T> {
     let response: Response;
     try {
-      response = await this.fetcher(`${API}${path}?${new URLSearchParams(params)}`, {
-        headers: { Authorization: `Bearer ${this.token}` },
+      response = await this.fetcher(`${path.startsWith('/') ? API : ''}${path}?${new URLSearchParams(params)}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          ...(body ? { 'Content-Type': 'application/json; charset=UTF-8' } : {}),
+        },
+        body: body && JSON.stringify(body, null, 4),
         cache: 'no-store',
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
@@ -131,8 +182,8 @@ export class Drive {
       throw new DriveError('sin-conexion');
     }
     if (response.status === 401) throw new DriveError('token-caducado');
-    const body: unknown = await response.json().catch(() => null);
-    const error = isObject(body) && isObject(body.error) ? body.error : {};
+    const answer: unknown = await response.json().catch(() => null);
+    const error = isObject(answer) && isObject(answer.error) ? answer.error : {};
     throw new DriveError('google-error', String(error.message ?? response.status));
   }
 }

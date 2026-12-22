@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
+import { setItem } from '../model/edit';
 import { plainMarkdown } from '../model/markdown';
 import { dueLabel, type Note, noteMatches, notesIn } from '../model/notes';
 import { countdown } from '../model/timers';
@@ -10,10 +11,12 @@ import Estado from '../ui/Estado.vue';
 import Icono from '../ui/Icono.vue';
 import { enlace } from '../ui/ruta';
 import { hoy } from '../ui/tiempo';
+import Nueva from './Nueva.vue';
 
 const MAX_ITEMS = 6;
 const datos = useDatos();
 const elegida = ref('');
+const creando = ref(false);
 const buscando = ref(false);
 const busqueda = ref('');
 const campo = ref<HTMLInputElement | null>(null);
@@ -39,6 +42,9 @@ function elegir(id: string) {
   elegida.value = id;
   lista.value?.scrollTo(0, 0);
 }
+const abrir = (id: string) => (location.hash = enlace('notas', id));
+const marcar = (n: Note, k: number, done: boolean) =>
+  datos.cambiarNota(n.id, (note) => setItem(note, k, { done }));
 const hechas = (n: Note) => n.items.filter((i) => i.done).length;
 const resumen = (n: Note) => (n.type === 'markdown' ? plainMarkdown(n.body) : n.body).trim();
 const titulo = (n: Note) => n.title || (n.type === 'voice' ? 'Nota de voz' : 'Sin título');
@@ -87,11 +93,13 @@ const titulo = (n: Note) => n.title || (n.type === 'voice' ? 'Nota de voz' : 'Si
     </div>
     <main ref="lista" @scroll.passive="alDesplazar">
       <AvisoSesion />
-      <a v-for="n in notas" :key="n.id" class="tarjeta" :href="enlace('notas', n.id)">
+      <section v-for="n in notas" :key="n.id" class="tarjeta" @click="abrir(n.id)">
         <div class="cabeza">
           <Icono v-if="n.type === 'reminder'" nombre="campana" :lado="20" class="ambar" />
           <Icono v-if="n.type === 'voice'" nombre="micro" :lado="20" class="suave" />
-          <h2>{{ titulo(n) }}</h2>
+          <h2>
+            <a :href="enlace('notas', n.id)" @click.stop>{{ titulo(n) }}</a>
+          </h2>
           <span v-if="dueLabel(n, hoy)" class="fecha" :class="{ pasada: n.fired }">{{
             dueLabel(n, hoy)
           }}</span>
@@ -104,8 +112,14 @@ const titulo = (n: Note) => n.title || (n.type === 'voice' ? 'Nota de voz' : 'Si
           <template v-if="n.items.length">
             <ul>
               <li v-for="(i, k) in n.items.slice(0, MAX_ITEMS)" :key="k" :class="{ hecho: i.done }">
-                <Icono :nombre="i.done ? 'hecha' : 'casilla'" :lado="22" />
-                <span>{{ i.text }}</span>
+                <button
+                  :disabled="!datos.editable"
+                  :aria-pressed="i.done"
+                  @click.stop="marcar(n, k, !i.done)"
+                >
+                  <Icono :nombre="i.done ? 'hecha' : 'casilla'" :lado="22" />
+                  <span>{{ i.text }}</span>
+                </button>
               </li>
               <li v-if="n.items.length > MAX_ITEMS" class="resto">
                 y {{ n.items.length - MAX_ITEMS }} más
@@ -123,11 +137,15 @@ const titulo = (n: Note) => n.title || (n.type === 'voice' ? 'Nota de voz' : 'Si
             {{ n.images.length === 1 ? '1 imagen' : `${n.images.length} imágenes` }}
           </p>
         </template>
-      </a>
+      </section>
       <p v-if="!notas.length" class="vacio">
         {{ busqueda.trim() ? 'Ninguna nota coincide.' : 'No hay notas en esta área.' }}
       </p>
     </main>
+    <button v-if="datos.editable" class="nueva" aria-label="Nueva nota" @click="creando = true">
+      <Icono nombre="anadir" :lado="28" />
+    </button>
+    <Nueva v-if="creando" :area="area" @cerrar="creando = false" />
   </div>
 </template>
 
@@ -164,8 +182,31 @@ const titulo = (n: Note) => n.title || (n.type === 'voice' ? 'Nota de voz' : 'Si
 .areas button[aria-pressed='true'] svg {
   color: var(--accent);
 }
+.vista {
+  position: relative;
+}
+main {
+  padding-bottom: 92px !important;
+}
+.nueva {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
 .tarjeta {
-  display: block;
+  cursor: pointer;
+}
+h2 a {
   color: var(--fg);
 }
 .cabeza {
@@ -210,12 +251,24 @@ ul {
   padding: 6px 0;
   list-style: none;
 }
-li {
+li button {
+  width: 100%;
+  min-height: 44px;
   display: flex;
+  align-items: center;
   gap: 12px;
-  padding: 7px 0;
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  text-decoration: inherit;
   font-size: 16px;
   line-height: 22px;
+}
+li button:disabled {
+  opacity: 1;
+  /* The tap goes to the card, which opens the note. */
+  pointer-events: none;
 }
 li span {
   min-width: 0;

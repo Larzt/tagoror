@@ -36,6 +36,8 @@ onMounted(() => {
   void datos.preparar();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') datos.refrescar();
+    // After whatever the open view saves on this same event.
+    else setTimeout(datos.despedir);
   });
   addEventListener('online', () => datos.refrescar());
 

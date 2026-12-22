@@ -25,6 +25,11 @@ const ICONS = {
   micro: '<rect x="6" y="2" width="4" height="7.4" rx="2"/><path d="M3.8 7.6a4.2 4.2 0 0 0 8.4 0M8 11.8V14"/>',
   enlace:
     '<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.6.6M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.6-.6"/>',
+  anadir: '<path d="M8 3v10M3 8h10" stroke-width="1.8"/>',
+  borrar: '<path d="M3 4.4h10M6.4 4.2V2.6h3.2v1.6M4.4 4.6l.6 8.8h6l.6-8.8"/>',
+  texto: '<path d="M3 4.5h10M3 8h10M3 11.5h6"/>',
+  markdown:
+    '<rect x="1.5" y="3.5" width="13" height="9" rx="2"/><path d="M3.8 10V6l1.6 2L7 6v4M11 6v4M9.6 8.6 11 10l1.4-1.4"/>',
   casilla: '<rect x="2.5" y="2.5" width="11" height="11" rx="3"/>',
   hecha: '<rect x="2.5" y="2.5" width="11" height="11" rx="3"/><path d="m5.4 8 2 2.2L11 5.6"/>',
 };

@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import { addItem, setItem } from '../model/edit';
 import { renderMarkdown } from '../model/markdown';
 import { dueLabel, repeatLabel, safeUrl } from '../model/notes';
 import { countdown } from '../model/timers';
 import { useDatos } from '../stores/datos';
+import EditorNota from '../ui/EditorNota.vue';
+import Estado from '../ui/Estado.vue';
 import Icono from '../ui/Icono.vue';
 import Imagen from '../ui/Imagen.vue';
 import { enlace } from '../ui/ruta';
@@ -18,13 +21,29 @@ const area = computed(
 const html = computed(() =>
   nota.value?.type === 'markdown' ? renderMarkdown(nota.value.body) : '',
 );
+const editando = ref(false);
+const nuevo = ref('');
+const marcar = (k: number, done: boolean) =>
+  datos.cambiarNota(props.id, (n) => setItem(n, k, { done }));
+function anadir() {
+  const text = nuevo.value.trim();
+  if (text) datos.cambiarNota(props.id, (n) => addItem(n, text));
+  nuevo.value = '';
+}
+const volver = () => (location.hash = enlace('notas'));
 const hechas = computed(() => nota.value?.items.filter((i) => i.done).length ?? 0);
 </script>
 
 <template>
-  <div class="vista">
+  <div v-if="editando" class="vista">
+    <EditorNota :id="id" @cerrar="editando = false" @borrada="volver" />
+  </div>
+  <div v-else class="vista">
     <header>
       <a class="volver" :href="enlace('notas')"><Icono nombre="atras" :lado="22" />Notas</a>
+      <span class="hueco"></span>
+      <Estado />
+      <button v-if="nota && datos.editable" class="editar" @click="editando = true">Editar</button>
     </header>
     <main v-if="nota">
       <h1>{{ nota.title || (nota.type === 'voice' ? 'Nota de voz' : 'Sin título') }}</h1>
@@ -42,8 +61,8 @@ const hechas = computed(() => nota.value?.items.filter((i) => i.done).length ?? 
         <Icono nombre="micro" />Dura {{ countdown(nota.durationMs) }}. Las notas de voz se escuchan en
         el ordenador.
       </p>
-      <section v-if="nota.items.length">
-        <div class="avance">
+      <section v-if="nota.items.length || (nota.type === 'check' && datos.editable)">
+        <div v-if="nota.items.length" class="avance">
           <div class="barra">
             <div :style="{ width: `${(100 * hechas) / nota.items.length}%` }"></div>
           </div>
@@ -51,10 +70,22 @@ const hechas = computed(() => nota.value?.items.filter((i) => i.done).length ?? 
         </div>
         <ul>
           <li v-for="(i, k) in nota.items" :key="k" :class="{ hecho: i.done }">
-            <Icono :nombre="i.done ? 'hecha' : 'casilla'" />
-            <span>{{ i.text }}<span v-if="i.done" class="oculto"> (hecho)</span></span>
+            <button :disabled="!datos.editable" :aria-pressed="i.done" @click="marcar(k, !i.done)">
+              <Icono :nombre="i.done ? 'hecha' : 'casilla'" />
+              <span>{{ i.text }}</span>
+            </button>
           </li>
         </ul>
+        <input
+          v-if="nota.type === 'check' && datos.editable"
+          v-model="nuevo"
+          class="anadir"
+          aria-label="Añadir elemento"
+          placeholder="Añadir elemento"
+          enterkeyhint="done"
+          @keydown.enter.prevent="anadir"
+          @blur="anadir"
+        />
       </section>
       <section v-if="nota.links.length">
         <h2 class="rotulo">ENLACES</h2>
@@ -75,7 +106,13 @@ const hechas = computed(() => nota.value?.items.filter((i) => i.done).length ?? 
         <div class="imagenes">
           <Imagen v-for="(n, k) in nota.images" :key="n" :nombre="n" :alt="`Imagen ${k + 1}`">
             <p>
-              {{ datos.conectado ? 'Cargando imagen…' : 'Conecta con Drive para ver esta imagen.' }}
+              {{
+                datos.modo === 'pruebas'
+                  ? 'Las imágenes no se copian a la carpeta de pruebas.'
+                  : datos.conectado
+                    ? 'Cargando imagen…'
+                    : 'Conecta con Drive para ver esta imagen.'
+              }}
             </p>
           </Imagen>
         </div>
@@ -140,16 +177,47 @@ ul {
   padding: 0;
   list-style: none;
 }
+.hueco {
+  flex: 1;
+}
+.editar {
+  height: 44px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font-size: 16px;
+}
+.anadir {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 0 0 36px;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-size: 17px;
+}
 li {
+  border-bottom: 1px solid var(--hair);
+}
+li button {
+  width: 100%;
+  min-height: 50px;
   display: flex;
   align-items: flex-start;
   gap: 12px;
   padding: 13px 0;
-  border-bottom: 1px solid var(--hair);
+  border: 0;
+  background: none;
+  text-align: left;
+  text-decoration: inherit;
   font-size: 17px;
   line-height: 24px;
 }
-li > span {
+li button:disabled {
+  opacity: 1;
+}
+li span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -162,13 +230,6 @@ li svg {
 }
 .hecho svg {
   color: var(--accent);
-}
-.oculto {
-  position: absolute;
-  clip-path: inset(50%);
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
 }
 .rotulo {
   padding: 10px 0 4px;
