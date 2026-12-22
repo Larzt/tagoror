@@ -1,6 +1,7 @@
 import vue from '@vitejs/plugin-vue';
 import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { serviceWorker } from './sw-plugin.ts';
 
 export default defineConfig(({ command, mode }) => {
   // A build without the client ID would publish an app that cannot sign in.
@@ -9,7 +10,7 @@ export default defineConfig(({ command, mode }) => {
 
   return {
     base: '/app/',
-    plugins: [vue()],
+    plugins: [vue(), serviceWorker()],
     // Only docs/app/: the rest of docs/ is the landing page.
     build: { outDir: '../docs/app', emptyOutDir: true },
     // Google only accepts the registered origin, so never drift to another port.
