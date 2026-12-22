@@ -13,6 +13,11 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # La versión móvil y la landing no entran en el build de Windows. A las
+    # etiquetas no les afecta: GitHub no mira las rutas al publicarlas.
+    paths-ignore:
+      - 'web/**'
+      - 'docs/**'
   pull_request:
   workflow_dispatch:
   workflow_call:
