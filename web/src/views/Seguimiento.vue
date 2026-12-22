@@ -16,10 +16,16 @@ import {
   totals,
   words,
 } from '../model/tracking';
+import { forgottenEnd, lastProject, recentTasks, span } from '../model/session';
 import { useDatos } from '../stores/datos';
 import { recordarDesplazamiento } from '../ui/desplazamiento';
+import { dejadas, dejar } from '../ui/dejadas';
+import AvisoSesion from '../ui/AvisoSesion.vue';
+import Estado from '../ui/Estado.vue';
 import Icono from '../ui/Icono.vue';
+import { enlace } from '../ui/ruta';
 import { ahora, hoy } from '../ui/tiempo';
+import { ignorarToques } from '../ui/toques';
 
 const PAGE = 14;
 const HOUR = 3_600_000;
@@ -33,6 +39,43 @@ const alDesplazar = recordarDesplazamiento(lista);
 const dias = computed(() => byDay(datos.sesiones));
 const deHoy = computed(() => dias.value.find((d) => d.day === hoy.value)?.sessions ?? []);
 const proyecto = (s: Session) => projectOf(datos.proyectos, s.project);
+
+/// As on the desktop, the one that started last. Any other was forgotten elsewhere.
+const actual = computed(() => datos.abiertas[0]);
+const olvidadas = computed(() =>
+  datos.abiertas.slice(1).map((s) => {
+    const end = forgottenEnd(s, actual.value!);
+    const day = dayOf(end);
+    const at = `${day === hoy.value ? '' : `el ${shortDate(day, hoy.value)} `}a las ${timeLabel(end)}`;
+    return { s, end, at, ask: datos.seguimientoEditable && !dejadas.value.includes(s.id) };
+  }),
+);
+
+const tarea = ref('');
+/// null: not chosen, so the one the task had last time.
+const elegido = ref<string | null>(null);
+const suProyecto = computed(
+  () => elegido.value ?? lastProject(datos.sesiones, datos.proyectos, tarea.value.trim()),
+);
+const recientes = computed(() => (datos.seguimientoEditable ? recentTasks(datos.sesiones) : []));
+/// What is under the finger changes with each of these: the second half of a double tap
+/// would start or stop something else.
+function iniciar(task: string, project: string) {
+  if (!task) return;
+  ignorarToques();
+  datos.iniciarSesion(task, project);
+  tarea.value = '';
+  elegido.value = null;
+  (document.activeElement as HTMLElement | null)?.blur();
+}
+function detener(id: string) {
+  ignorarToques();
+  datos.detenerSesion(id);
+}
+function cerrar(id: string, end: number) {
+  ignorarToques();
+  datos.cerrarSesion(id, end);
+}
 
 /// Today's stretches on a line from 8 to 20, wider if the day was.
 const linea = computed(() => {
@@ -68,7 +111,18 @@ const proyectos = computed(() =>
 
 <template>
   <div class="vista">
-    <header><h1>Seguimiento</h1></header>
+    <header>
+      <h1>Seguimiento</h1>
+      <Estado v-if="datos.modo !== 'lectura'" breve />
+      <a
+        v-if="datos.seguimientoEditable"
+        class="icono"
+        aria-label="Añadir sesión"
+        :href="enlace('seguimiento', 'nueva')"
+      >
+        <Icono nombre="anadir" />
+      </a>
+    </header>
     <div class="pestanas">
       <button :aria-pressed="pestana === 'registro'" @click="pestana = 'registro'">Registro</button>
       <button :aria-pressed="pestana === 'resumen'" @click="pestana = 'resumen'">Resumen</button>
@@ -77,21 +131,109 @@ const proyectos = computed(() =>
       </button>
     </div>
     <main ref="lista" @scroll.passive="alDesplazar">
+      <AvisoSesion v-if="datos.modo !== 'lectura'" />
       <template v-if="pestana === 'registro'">
-        <section
-          v-for="s in datos.abiertas"
-          :key="s.id"
-          class="reloj"
-          :style="{ '--tinte': proyecto(s).color }"
-        >
-          <h2>{{ s.task }}</h2>
-          <p><i class="punto" :style="{ background: proyecto(s).color }"></i>{{ proyecto(s).name }}</p>
-          <div role="timer" :class="{ pausa: isPaused(s) }">{{ clock(duration(s, ahora)) }}</div>
+        <section v-if="actual" class="reloj" :style="{ '--tinte': proyecto(actual).color }">
+          <h2>{{ actual.task }}</h2>
+          <p>
+            <i class="punto" :style="{ background: proyecto(actual).color }"></i>{{ proyecto(actual).name }}
+          </p>
+          <div class="cuenta">
+            <div role="timer" :class="{ pausa: isPaused(actual) }">
+              {{ clock(duration(actual, ahora)) }}
+            </div>
+            <template v-if="datos.seguimientoEditable">
+              <button
+                v-if="isPaused(actual)"
+                aria-label="Reanudar"
+                @click="datos.reanudarSesion(actual.id)"
+              >
+                <Icono nombre="reanudar" />
+              </button>
+              <button v-else aria-label="Pausar" @click="datos.pausarSesion(actual.id)">
+                <Icono nombre="pausa" />
+              </button>
+              <button class="detener" aria-label="Detener y guardar" @click="detener(actual.id)">
+                <Icono nombre="detener" />
+              </button>
+            </template>
+          </div>
           <small>
-            {{ isPaused(s) ? 'en pausa' : `desde las ${timeLabel(s.start)}` }} · hoy
+            {{ isPaused(actual) ? 'en pausa' : `desde las ${timeLabel(actual.start)}` }} · hoy
             {{ words(total(deHoy, ahora)) }}
           </small>
         </section>
+
+        <section v-for="o in olvidadas" :key="o.s.id" class="tarjeta olvidada" :class="{ ask: o.ask }">
+          <h2>
+            <i class="punto" :style="{ background: proyecto(o.s).color }"></i>
+            <span>{{ o.s.task }}</span>
+            <span class="lleva">{{ clock(duration(o.s, ahora)) }}</span>
+          </h2>
+          <template v-if="o.ask">
+            <p>
+              También sigue {{ isPaused(o.s) ? 'abierta, en pausa,' : 'en marcha' }} desde
+              {{ dayOf(o.s.start) === hoy ? '' : `el ${shortDate(dayOf(o.s.start), hoy)} a ` }}las
+              {{ timeLabel(o.s.start) }}. ¿La cierras donde {{ o.end < actual!.start ? 'empezó su pausa' : `empezó «${actual!.task}»` }}?
+            </p>
+            <div class="botones">
+              <button class="secundario" @click="dejar(o.s.id, true)">Dejarla</button>
+              <button class="secundario fuerte" @click="cerrar(o.s.id, o.end)">Cerrarla {{ o.at }}</button>
+            </div>
+          </template>
+          <button
+            v-else-if="datos.seguimientoEditable"
+            class="enlace-boton"
+            @click="dejar(o.s.id, false)"
+          >
+            Sigue en marcha a la vez. Cerrarla…
+          </button>
+        </section>
+
+        <form
+          v-if="datos.seguimientoEditable"
+          class="tarjeta empezar"
+          @submit.prevent="iniciar(tarea.trim(), suProyecto)"
+        >
+          <input
+            v-model="tarea"
+            aria-label="Tarea nueva"
+            :placeholder="actual ? 'Cambiar a otra tarea' : '¿En qué vas a trabajar?'"
+            autocomplete="off"
+            enterkeyhint="go"
+          />
+          <template v-if="tarea.trim()">
+            <select
+              aria-label="Proyecto"
+              :value="suProyecto"
+              @change="elegido = ($event.target as HTMLSelectElement).value"
+            >
+              <option value="">Sin proyecto</option>
+              <option v-for="p in datos.proyectos.filter((x) => !x.archived)" :key="p.id" :value="p.id">
+                {{ p.name }}
+              </option>
+            </select>
+            <button class="iniciar">Iniciar</button>
+            <small v-if="actual">Se detendrá «{{ actual.task }}».</small>
+          </template>
+        </form>
+        <p v-else-if="datos.editable" class="pie">
+          Todavía no hay seguimiento en Drive. Ábrelo una vez en el ordenador y sincroniza.
+        </p>
+
+        <template v-if="recientes.length">
+          <h2 class="rotulo"><span>RECIENTES</span></h2>
+          <div class="recientes">
+            <button
+              v-for="s in recientes"
+              :key="s.id"
+              :aria-label="`Empezar ${s.task}, ${proyecto(s).name}`"
+              @click="iniciar(s.rawTask, s.project)"
+            >
+              <i class="punto" :style="{ background: proyecto(s).color }"></i><span>{{ s.task }}</span>
+            </button>
+          </div>
+        </template>
 
         <template v-for="d in dias.slice(0, visibles)" :key="d.day">
           <h2 class="rotulo">
@@ -109,14 +251,20 @@ const proyectos = computed(() =>
           </div>
           <ul>
             <li v-for="s in d.sessions" :key="s.id">
-              <div>
-                <strong>{{ s.task }}</strong>
-                <span><i class="punto" :style="{ background: proyecto(s).color }"></i>{{ proyecto(s).name }}</span>
-              </div>
-              <div class="tiempo">
-                <strong :class="{ vivo: isOpen(s) }">{{ hm(duration(s, ahora)) }}</strong>
-                <span>{{ timeLabel(s.start) }}–{{ isOpen(s) ? 'ahora' : timeLabel(s.end) }}</span>
-              </div>
+              <component
+                :is="datos.seguimientoEditable ? 'a' : 'div'"
+                class="fila"
+                :href="datos.seguimientoEditable ? enlace('seguimiento', s.id) : undefined"
+              >
+                <div>
+                  <strong>{{ s.task }}</strong>
+                  <span><i class="punto" :style="{ background: proyecto(s).color }"></i>{{ proyecto(s).name }}</span>
+                </div>
+                <div class="tiempo">
+                  <strong :class="{ vivo: isOpen(s) }">{{ hm(duration(s, ahora)) }}</strong>
+                  <span>{{ span(s) }}</span>
+                </div>
+              </component>
             </li>
           </ul>
         </template>
@@ -198,8 +346,150 @@ const proyectos = computed(() =>
   font-size: 14px;
   color: var(--body);
 }
-.reloj div {
-  margin-top: 10px;
+.cuenta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 4px;
+}
+.cuenta button {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--tinte) 60%, transparent);
+  border-radius: 50%;
+  background: none;
+}
+.cuenta .detener {
+  border: 0;
+  background: var(--tinte);
+  color: #0d1014;
+}
+.olvidada h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+}
+.olvidada h2 span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.olvidada.ask {
+  border-color: rgba(242, 183, 87, 0.45);
+  background: rgba(242, 183, 87, 0.09);
+}
+.olvidada p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--body);
+}
+.lleva {
+  font: 400 14px var(--mono);
+  color: var(--soft);
+}
+.botones {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+.botones .secundario {
+  flex: 1;
+  padding: 0 8px;
+  font-size: 15px;
+}
+.botones .fuerte {
+  flex: 2;
+  border: 0;
+  background: var(--amber);
+  color: #1d1405;
+  font-weight: 600;
+}
+.enlace-boton {
+  min-height: 44px;
+  margin-bottom: -8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 14px;
+  color: var(--link);
+}
+.empezar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin: 0;
+  padding: 8px;
+}
+.empezar :is(input, select) {
+  min-width: 0;
+  height: 46px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  font-size: 16px;
+}
+.empezar input {
+  grid-column: 1 / -1;
+}
+.empezar select {
+  border: 1px solid var(--line);
+}
+.empezar option {
+  color: #000;
+}
+.empezar small {
+  grid-column: 1 / -1;
+  padding: 0 10px 4px;
+  font-size: 13px;
+  color: var(--soft);
+}
+.iniciar {
+  padding: 0 20px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.pie {
+  margin: 0;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--soft);
+}
+.recientes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.recientes button {
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--card);
+  font-size: 14px;
+}
+.recientes span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reloj [role='timer'] {
+  flex: 1;
   font: 400 38px/48px var(--mono);
   letter-spacing: -1px;
 }
@@ -234,15 +524,25 @@ ul {
   padding: 0;
   list-style: none;
 }
-li {
+li,
+.fila {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+li {
   min-height: 58px;
-  padding: 8px 4px;
+  padding: 0 4px;
   border-bottom: 1px solid var(--hair);
 }
-li > div:first-child {
+.fila {
+  flex: 1;
+  min-width: 0;
+  min-height: 58px;
+  padding: 8px 0;
+  color: inherit;
+}
+:is(li, .fila) > div:first-child {
   flex: 1;
   min-width: 0;
 }

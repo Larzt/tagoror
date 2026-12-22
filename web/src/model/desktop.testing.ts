@@ -1,98 +1,173 @@
 import { isObject, type Json, num, objects } from './json';
+import { COLLECTIONS, NOTES, type Prefix, TRACKING } from './merge';
 
-/// The desktop's side of the sync, for the tests: Store::stampChanges(),
-/// mergeList(), applyTombstones(), mergeRemote() and syncPayload(), for the notes.
-/// Ported line by line from src/core/store.cpp; it is not part of the app.
+/// The desktop's side of the sync, for the tests: a pass of SyncEngine (list, download
+/// one by one, merge, decide what to upload, upload one by one without looking) and
+/// Store::mergeRemote() with mergeList(), applyTombstones() and syncPayload(), for
+/// notes, sessions and items. Ported from src/core/store.cpp and syncengine.cpp; it is
+/// not part of the app.
 
+export type Files = Record<string, string>;
 const FIELDS = ['id', 'title', 'updated'];
+const PLACES: [Prefix, string, string][] = [
+  ['n', NOTES, 'notes'],
+  ['s', TRACKING, 'sessions'],
+  ['i', COLLECTIONS, 'items'],
+];
 
 export class Desktop {
-  notes: Json[] = [];
+  lists: Record<Prefix, Json[]> = { n: [], s: [], i: [] };
   deleted = new Map<string, number>();
   orderUpdated = 0;
-  seen = '';
-  private remote = { text: '', md5: '' };
+  /// The hash of each file when it was last merged or uploaded.
+  private seen: Files = {};
+  private listing: Files = {};
+  private roots: Record<string, Json> = {};
+  private there: Files = {};
+  /// What is left of the pass that is running.
+  private left: ((drive: Files) => void)[] = [];
+  private uploads = 0;
 
-  create(id: string, title: string, now: number) {
-    this.notes.unshift({ id, title, updated: now });
-    this.deleted.delete(`n:${id}`);
-    this.orderUpdated = now;
+  get notes() {
+    return this.lists.n;
   }
-  edit(id: string, title: string, now: number) {
-    this.notes = this.notes.map((n) => (n.id === id ? { ...n, title, updated: now } : n));
+  create(id: string, title: string, now: number, kind: Prefix = 'n') {
+    this.lists[kind] = [{ id, title, updated: now }, ...this.lists[kind]];
+    this.deleted.delete(`${kind}:${id}`);
+    if (kind === 'n') this.orderUpdated = now;
   }
-  remove(id: string, now: number) {
-    this.notes = this.notes.filter((n) => n.id !== id);
-    this.deleted.set(`n:${id}`, now);
-    this.orderUpdated = now;
+  edit(id: string, title: string, now: number, kind: Prefix = 'n') {
+    this.lists[kind] = this.lists[kind].map((n) => (n.id === id ? { ...n, title, updated: now } : n));
+  }
+  remove(id: string, now: number, kind: Prefix = 'n') {
+    this.lists[kind] = this.lists[kind].filter((n) => n.id !== id);
+    this.deleted.set(`${kind}:${id}`, now);
+    if (kind === 'n') this.orderUpdated = now;
   }
   reorder(now: number) {
     this.notes.push(this.notes.shift()!);
     this.orderUpdated = now;
   }
 
-  /// First half of a pass: list, download and merge.
-  download(drive: { text: string }) {
-    this.remote = { text: drive.text, md5: drive.text };
-    if (drive.text === this.seen) return;
-    this.merge(JSON.parse(drive.text) as Json);
-    this.seen = drive.text;
+  /// First half of a pass, up to having everything downloaded.
+  download(drive: Files) {
+    this.begin();
+    while (this.left.length > 1) this.step(drive);
   }
-  /// Second half: uploads if it differs from what it downloaded, without looking.
-  upload(drive: { text: string }): boolean {
-    const payload = this.payload();
-    if (payload === this.remote.md5) return false;
-    drive.text = this.seen = payload;
-    return true;
+  /// Second half: merges, and uploads what differs from what it saw. Whether it did.
+  upload(drive: Files): boolean {
+    this.uploads = 0;
+    while (this.left.length) this.step(drive);
+    return this.uploads > 0;
+  }
+  pass(drive: Files): boolean {
+    this.download(drive);
+    return this.upload(drive);
+  }
+  /// The next request of the pass, starting one if there is none.
+  step(drive: Files) {
+    if (!this.left.length) this.begin();
+    this.left.shift()!(drive);
   }
 
-  private merge(root: Json) {
-    if (isObject(root.deleted))
-      for (const [k, v] of Object.entries(root.deleted))
+  private begin() {
+    this.roots = {};
+    this.there = {};
+    this.left = [
+      (drive) => (this.listing = { ...drive }),
+      ...PLACES.map(([, name]) => (drive: Files) => {
+        this.there[name] = this.listing[name]!;
+        if (this.listing[name] === this.seen[name]) return;
+        this.there[name] = drive[name]!;
+        this.roots[name] = JSON.parse(drive[name]!) as Json;
+      }),
+      () => this.mergeAndPlan(),
+    ];
+  }
+
+  private mergeAndPlan() {
+    this.merge();
+    for (const name of Object.keys(this.roots)) this.seen[name] = this.listing[name]!;
+    for (const [, name] of PLACES) {
+      const payload = this.payload(name);
+      if (payload === this.there[name]) continue;
+      this.left.push((drive) => {
+        drive[name] = this.seen[name] = payload;
+        ++this.uploads;
+      });
+    }
+  }
+
+  private merge() {
+    const deleted = this.roots[NOTES]?.deleted;
+    if (isObject(deleted))
+      for (const [k, v] of Object.entries(deleted))
         this.deleted.set(k, Math.max(this.deleted.get(k) ?? 0, num(v)));
-    const remote = objects(root.notes).map((o) =>
-      // It only keeps the fields it knows.
-      Object.fromEntries(FIELDS.filter((f) => f in o).map((f) => [f, o[f]])),
-    ) as Json[];
 
-    const added: Json[] = [];
-    for (const r of remote) {
-      const tomb = this.deleted.get(`n:${r.id}`);
-      if (tomb !== undefined && tomb >= num(r.updated)) continue;
-      const i = this.notes.findIndex((n) => n.id === r.id);
-      if (i < 0) added.push(r);
-      else if (num(r.updated) > num(this.notes[i]!.updated)) this.notes[i] = r;
-    }
-    this.notes = [...added, ...this.notes];
-
-    const remoteOrder = num(root.orderUpdated);
-    if (remoteOrder >= this.orderUpdated) {
-      const ids = remote.map((r) => r.id);
-      const ordered = [
-        ...this.notes.filter((n) => !ids.includes(n.id)),
-        ...ids.flatMap((id) => this.notes.filter((n) => n.id === id)),
-      ];
-      const key = (list: Json[]) => list.map((n) => n.id).join(',');
-      if (remoteOrder > this.orderUpdated || key(ordered) < key(this.notes)) {
-        this.notes = ordered;
-        this.orderUpdated = remoteOrder;
+    for (const [kind, name, list] of PLACES) {
+      if (!this.roots[name]) continue;
+      const local = this.lists[kind];
+      const added: Json[] = [];
+      for (const r of objects(this.roots[name][list]).map(known)) {
+        const tomb = this.deleted.get(`${kind}:${r.id}`);
+        if (tomb !== undefined && tomb >= num(r.updated)) continue;
+        const i = local.findIndex((n) => n.id === r.id);
+        if (i < 0) added.push(r);
+        else if (num(r.updated) > num(local[i]!.updated)) local[i] = r;
       }
+      this.lists[kind] = [...added, ...local];
     }
-    this.notes = this.notes.filter((n) => {
-      const tomb = this.deleted.get(`n:${n.id}`);
-      if (tomb === undefined) return true;
-      if (tomb >= num(n.updated)) return false;
-      this.deleted.delete(`n:${n.id}`);
-      return true;
-    });
+
+    if (this.roots[NOTES]) this.mergeOrder(this.roots[NOTES]);
+    for (const [kind] of PLACES)
+      this.lists[kind] = this.lists[kind].filter((n) => {
+        const key = `${kind}:${n.id}`;
+        const tomb = this.deleted.get(key);
+        if (tomb === undefined) return true;
+        if (tomb >= num(n.updated)) return false;
+        this.deleted.delete(key);
+        return true;
+      });
   }
 
-  payload(): string {
-    const deleted = Object.fromEntries([...this.deleted].sort(([a], [b]) => (a < b ? -1 : 1)));
-    return JSON.stringify(
-      { areas: [], deleted, notes: this.notes, orderUpdated: this.orderUpdated, timers: [] },
-      null,
-      4,
-    );
+  private mergeOrder(root: Json) {
+    const remoteOrder = num(root.orderUpdated);
+    if (remoteOrder < this.orderUpdated) return;
+    const ids = objects(root.notes).map((r) => r.id);
+    const ordered = [
+      ...this.notes.filter((n) => !ids.includes(n.id)),
+      ...ids.flatMap((id) => this.notes.filter((n) => n.id === id)),
+    ];
+    const key = (list: Json[]) => list.map((n) => n.id).join(',');
+    if (remoteOrder > this.orderUpdated || key(ordered) < key(this.notes)) {
+      this.lists.n = ordered;
+      this.orderUpdated = remoteOrder;
+    }
+  }
+
+  payload(name = NOTES): string {
+    const sorted = (kind: Prefix) =>
+      [...this.lists[kind]].sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
+    const root: Json =
+      name === TRACKING
+        ? { projects: [], sessions: sorted('s') }
+        : name === COLLECTIONS
+          ? { collections: [], items: sorted('i') }
+          : {
+              areas: [],
+              deleted: Object.fromEntries([...this.deleted].sort(([a], [b]) => (a < b ? -1 : 1))),
+              notes: this.notes,
+              orderUpdated: this.orderUpdated,
+              timers: [],
+            };
+    return JSON.stringify(root, null, 4);
+  }
+  /// What it would leave in an empty Drive.
+  files(): Files {
+    return Object.fromEntries(PLACES.map(([, name]) => [name, this.payload(name)]));
   }
 }
+
+/// It only keeps the fields it knows.
+const known = (o: Json): Json =>
+  Object.fromEntries(FIELDS.filter((f) => f in o).map((f) => [f, o[f]]));

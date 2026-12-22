@@ -1,19 +1,38 @@
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef } from 'vue';
+import { olvidarDejadas } from '../ui/dejadas';
 import { AuthError, loadGis, requestToken } from '../google/auth';
 import { Drive, DriveError, type DriveErrorCode, type DriveFile } from '../google/drive';
 import { type Cached, type Problem, pull } from '../google/pull';
-import { backUp, prepareTests, pushNotes, TEST_FOLDER } from '../google/push';
+import { backUp, prepareTests, pushChanges, TEST_FOLDER, worldOf } from '../google/push';
 import * as db from '../local/db';
 import type { Modo } from '../local/db';
 import { readBirthdays } from '../model/birthdays';
-import { readCollections, readItems } from '../model/collections';
+import { type Collection, readCollections, readItems, statePatch } from '../model/collections';
 import { dayOf, timeLabel } from '../model/dates';
-import { createNote, deleteNote, type NewNote, patchNote } from '../model/edit';
+import { createNote, deleteElement, deleteNote, type NewNote, patchElement, patchNote } from '../model/edit';
 import { readCategories, readEvents } from '../model/events';
 import { type Json, objects, str } from '../model/json';
-import { applyOps, type Op, reopen, settle } from '../model/merge';
+import {
+  alive,
+  applyOps,
+  COLLECTIONS,
+  filesOf,
+  NOTES,
+  type Op,
+  reopen,
+  settle,
+  TRACKING,
+} from '../model/merge';
 import { readAreas, readNotes } from '../model/notes';
+import {
+  closeAt,
+  newSession,
+  pausePatch,
+  resumePatch,
+  startSession,
+  stopPatch,
+} from '../model/session';
 import { readTimers } from '../model/timers';
 import { isOpen, readProjects, readSessions } from '../model/tracking';
 
@@ -25,6 +44,8 @@ const RETRY_MS = 30_000;
 /// How long an uploaded change is kept, to put it back if a computer that was
 /// halfway through its own pass writes over it.
 const KEEP_MS = 30 * 86_400_000;
+/// Copies are made again before writing to files that were not written to before.
+const BACKUP_FOR = '4A';
 
 function fileProblem(code: DriveErrorCode, name: string): string {
   switch (code) {
@@ -86,7 +107,7 @@ export const useDatos = defineStore('datos', () => {
   const cuenta = ref('');
   const leidoEn = ref(0);
   const files = shallowRef<ReadonlyMap<string, Cached>>(new Map());
-  /// The last change made here to each note, uploaded or not.
+  /// The last change made here to each thing, uploaded or not.
   const ops = shallowRef<ReadonlyMap<string, Op>>(new Map());
   const modo = ref<Modo>('lectura');
   const cambiando = ref(false);
@@ -101,24 +122,30 @@ export const useDatos = defineStore('datos', () => {
   let forceChooser = false;
 
   const root = (name: string): Json => files.value.get(name)?.root ?? {};
-  const hayDatos = computed(() => files.value.has('notes.json'));
+  const hayDatos = computed(() => files.value.has(NOTES));
   /// What Drive had, with what was changed here on top.
-  const raiz = computed(() => applyOps(root('notes.json'), ops.value.values()));
+  const mundo = computed(() => alive(applyOps(worldOf(files.value), ops.value.values())));
+  const raiz = computed(() => mundo.value[NOTES] ?? {});
+  const raizSeguimiento = computed(() => mundo.value[TRACKING] ?? {});
+  const raizColecciones = computed(() => mundo.value[COLLECTIONS] ?? {});
   const notas = computed(() => readNotes(raiz.value));
   const areas = computed(() => readAreas(raiz.value));
   const temporizadores = computed(() => readTimers(raiz.value));
   const cumples = computed(() => readBirthdays(root('birthdays.json')));
   const eventos = computed(() => readEvents(root('events.json')));
   const categorias = computed(() => readCategories(root('events.json')));
-  const proyectos = computed(() => readProjects(root('tracking.json')));
-  const sesiones = computed(() => readSessions(root('tracking.json')));
+  const proyectos = computed(() => readProjects(raizSeguimiento.value));
+  const sesiones = computed(() => readSessions(raizSeguimiento.value));
   const abiertas = computed(() => sesiones.value.filter(isOpen));
-  const colecciones = computed(() => readCollections(root('collections.json')));
-  const elementos = computed(() => readItems(root('collections.json')));
+  const colecciones = computed(() => readCollections(raizColecciones.value));
+  const elementos = computed(() => readItems(raizColecciones.value));
   const avisos = computed(() => problemas.value.map((p) => fileProblem(p.code, p.name)));
 
   const pendientes = computed(() => [...ops.value.values()].filter((op) => !op.sent).length);
   const editable = computed(() => modo.value !== 'lectura' && hayDatos.value && !cambiando.value);
+  /// Without its file in Drive there is nowhere to write: the desktop creates it.
+  const seguimientoEditable = computed(() => editable.value && files.value.has(TRACKING));
+  const coleccionesEditable = computed(() => editable.value && files.value.has(COLLECTIONS));
 
   /// At start: what is on the phone, and Google's script for the button.
   async function preparar() {
@@ -126,7 +153,7 @@ export const useDatos = defineStore('datos', () => {
       const { files: list, meta, ops: changes } = await db.load();
       ops.value = new Map(changes.map((op) => [op.key, op]));
       modo.value = meta?.modo ?? 'lectura';
-      backedUp = meta?.backedUp ?? 0;
+      backedUp = meta?.backedUpFor === BACKUP_FOR ? (meta.backedUp ?? 0) : 0;
       files.value = new Map(list.map((f) => [f.name, f]));
       cuenta.value = meta?.account ?? '';
       leidoEn.value = meta?.readAt ?? 0;
@@ -236,9 +263,7 @@ export const useDatos = defineStore('datos', () => {
         .catch(() => false);
       if (mine !== attempt) return;
 
-      const file = got.listing.get('notes.json')?.[0];
-      if (target !== 'lectura' && file && !got.problems.some((p) => p.name === 'notes.json'))
-        await subir(drive, file, got.listing, mine);
+      if (target !== 'lectura') await subir(drive, got.listing, mine);
       if (mine !== attempt) return;
       if (!saved)
         error.value = 'No se han podido guardar las notas en el móvil: sin conexión no se verán.';
@@ -259,8 +284,13 @@ export const useDatos = defineStore('datos', () => {
     }
     if (mine !== attempt) return;
     estado.value = 'parado';
-    // Something was changed while this was running.
-    if (pendientes.value && !error.value && !avisos.value.length) programar();
+    // Something was changed while this was running. What belongs to a file that cannot be
+    // read waits for the next read.
+    const damaged = new Set(problemas.value.map((p) => p.name));
+    const ready = [...ops.value.values()].some(
+      (op) => !op.sent && !filesOf(op).some((name) => damaged.has(name)),
+    );
+    if (ready && !error.value) programar();
   }
 
   const meta = (): db.Meta => ({
@@ -268,20 +298,21 @@ export const useDatos = defineStore('datos', () => {
     readAt: leidoEn.value,
     modo: modo.value,
     backedUp,
+    backedUpFor: BACKUP_FOR,
   });
 
-  async function subir(
-    drive: Drive,
-    file: DriveFile,
-    listing: Map<string, DriveFile[]>,
-    mine: number,
-  ) {
-    const read = files.value.get('notes.json')!;
+  /// Each file on its own: one that cannot be read does not stop the others.
+  async function subir(drive: Drive, listing: Map<string, DriveFile[]>, mine: number) {
+    const damaged = new Set(problemas.value.map((p) => p.name));
+    const writable = new Map<string, DriveFile>();
+    for (const [name, [file]] of listing) if (file && !damaged.has(name)) writable.set(name, file);
+
+    const read = files.value;
     // What a computer wrote over shows as waiting until it is back.
-    const { batch, expired } = reopen(read.root, [...ops.value.values()], Date.now(), KEEP_MS);
+    const { batch, expired } = reopen(worldOf(read), [...ops.value.values()], Date.now(), KEEP_MS);
     ops.value = new Map(batch.map((op) => [op.key, op]));
     void db.saveOps([], expired).catch(() => {});
-    const { file: after, confirmed } = await pushNotes(drive, file, read, batch, async () => {
+    const got = await pushChanges(drive, writable, read, batch, async () => {
       if (modo.value !== 'real' || backedUp) return;
       const now = Date.now();
       await backUp(drive, listing, `${dayOf(now)} ${timeLabel(now).replace(':', '.')}`);
@@ -290,20 +321,21 @@ export const useDatos = defineStore('datos', () => {
     });
     if (mine !== attempt) return;
 
-    files.value = new Map(files.value).set(after.name, after);
-    if (confirmed) {
-      const done = settle(ops.value, batch, after.root, Date.now());
-      ops.value = done.ops;
-      await db.saveOps(done.arrived, done.dropped).catch(() => {});
-    } else {
-      const waiting = reopen(after.root, [...ops.value.values()], Date.now(), KEEP_MS).batch;
-      ops.value = new Map(waiting.map((op) => [op.key, op]));
-      await db.saveOps(waiting).catch(() => {});
+    files.value = got.files;
+    const world = worldOf(got.files);
+    const done = settle(ops.value, batch, world, got.confirmed, Date.now());
+    const left = reopen(world, [...done.ops.values()], Date.now(), KEEP_MS).batch;
+    ops.value = new Map(left.map((op) => [op.key, op]));
+    await db.saveOps(left, done.dropped).catch(() => {});
+    if (got.failed[0]) {
+      error.value = explain(got.failed[0], cuenta.value);
+    } else if (batch.some((op) => filesOf(op).some((f) => writable.has(f) && read.has(f) && !got.confirmed.has(f)))) {
       error.value =
-        'Otro equipo está cambiando las notas a la vez. Tus cambios siguen pendientes y se volverá a intentar.';
+        'Otro equipo está cambiando los datos a la vez. Tus cambios siguen pendientes y se volverá a intentar.';
       programar(RETRY_MS);
     }
-    await db.save([after], meta(), false).catch(() => {});
+    const changed = [...got.files.values()].filter((f) => read.get(f.name) !== f);
+    if (changed.length) await db.save(changed, meta(), false).catch(() => {});
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -312,10 +344,13 @@ export const useDatos = defineStore('datos', () => {
     if (conectado.value) timer = setTimeout(() => void leer(), ms);
   }
 
-  function anotar(op: Op | null) {
-    if (!op || !editable.value) return;
-    ops.value = new Map(ops.value).set(op.key, op);
-    void db.saveOps([op]).catch(() => {
+  function anotar(...made: (Op | null)[]) {
+    const list = made.filter((op) => op !== null);
+    if (!list.length || !editable.value) return;
+    const next = new Map(ops.value);
+    for (const op of list) next.set(op.key, op);
+    ops.value = next;
+    void db.saveOps(list).catch(() => {
       error.value = 'El cambio no se ha podido guardar en el móvil. No cierres la app hasta que se suba.';
     });
     programar();
@@ -334,6 +369,44 @@ export const useDatos = defineStore('datos', () => {
     const note = bruta(id);
     if (note) anotar(deleteNote(note, Date.now()));
   }
+
+  const sesionBruta = (id: string): Json | undefined =>
+    objects(raizSeguimiento.value.sessions).find((s) => str(s.id) === id);
+  /// False if it is no longer there: it was deleted on another device.
+  function cambiarSesion(id: string, patch: (raw: Json, now: number) => Json): boolean {
+    const raw = sesionBruta(id);
+    if (!raw || !seguimientoEditable.value) return false;
+    const now = Date.now();
+    anotar(patchElement('s', raw, patch(raw, now), now));
+    return true;
+  }
+  const pausarSesion = (id: string) => cambiarSesion(id, pausePatch);
+  const reanudarSesion = (id: string) => cambiarSesion(id, resumePatch);
+  const detenerSesion = (id: string) => cambiarSesion(id, stopPatch);
+  const cerrarSesion = (id: string, end: number) => cambiarSesion(id, () => closeAt(end));
+  const proyectoDe = (id: string) => proyectos.value.find((p) => p.id === id);
+  function iniciarSesion(task: string, project: string) {
+    if (!seguimientoEditable.value) return;
+    const current = abiertas.value[0] && sesionBruta(abiertas.value[0].id);
+    anotar(...startSession(current, task, proyectoDe(project), crypto.randomUUID(), Date.now()));
+  }
+  function crearSesion(s: { task: string; project: string; start: number; end: number }) {
+    if (!seguimientoEditable.value) return;
+    anotar(newSession({ ...s, project: proyectoDe(s.project) }, crypto.randomUUID(), Date.now()));
+  }
+  function borrarSesion(id: string) {
+    const raw = sesionBruta(id);
+    if (raw && seguimientoEditable.value) anotar(deleteElement('s', raw, Date.now()));
+  }
+
+  function cambiarElemento(id: string, patch: (raw: Json, now: number) => Json) {
+    const raw = objects(raizColecciones.value.items).find((i) => str(i.id) === id);
+    if (!raw || !coleccionesEditable.value) return;
+    const now = Date.now();
+    anotar(patchElement('i', raw, patch(raw, now), now));
+  }
+  const cambiarEstado = (id: string, c: Collection, state: string) =>
+    cambiarElemento(id, (raw, now) => statePatch(raw, c, state, now));
 
   /// Another folder, or writing or not. `discard` as in leer().
   async function cambiarModo(target: Modo, discard: number) {
@@ -375,6 +448,7 @@ export const useDatos = defineStore('datos', () => {
     ops.value = new Map();
     modo.value = 'lectura';
     backedUp = 0;
+    olvidarDejadas();
     await db.clear().catch(() => {});
     forgetUrls();
     files.value = new Map();
@@ -458,6 +532,10 @@ export const useDatos = defineStore('datos', () => {
     proyectos, sesiones, abiertas, colecciones, elementos,
     modo, cambiando, pendientes, editable, otraCuenta,
     preparar, conectar, leer, refrescar, despedir, olvidar, imagen,
-    bruta, crearNota, cambiarNota, borrarNota, cambiarModo, resolverCuenta,
+    seguimientoEditable, coleccionesEditable,
+    bruta, crearNota, cambiarNota, borrarNota,
+    sesionBruta, iniciarSesion, pausarSesion, reanudarSesion, detenerSesion, cerrarSesion,
+    cambiarSesion, crearSesion, borrarSesion, cambiarElemento, cambiarEstado,
+    cambiarModo, resolverCuenta,
   };
 });

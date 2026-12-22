@@ -34,7 +34,7 @@ const cambios = (n: number) => (n === 1 ? '1 cambio' : `${n} cambios`);
     </button>
   </section>
   <p v-if="datos.modo === 'pruebas'" class="pruebas">
-    Modo de pruebas: ves y cambias la copia de Tagoror-pruebas, no tus notas.
+    Modo de pruebas: ves y cambias la copia de Tagoror-pruebas, no tus datos.
   </p>
   <p v-if="datos.error" class="error" role="alert">{{ datos.error }}</p>
   <p v-for="a in datos.avisos" :key="a" class="error" role="alert">

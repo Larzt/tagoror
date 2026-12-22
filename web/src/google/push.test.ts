@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Json } from '../model/json';
 import { Desktop } from '../model/desktop.testing';
-import type { Op } from '../model/merge';
+import { NOTES, type Op, TRACKING } from '../model/merge';
 import { Drive } from './drive';
-import { backUp, prepareTests, pushNotes } from './push';
+import type { Cached } from './pull';
+import { backUp, prepareTests, pushChanges } from './push';
 
 /// A Drive in memory. `before` runs ahead of each request, to get in the middle.
 type Before = (method: string, path: string) => void;
@@ -63,6 +64,11 @@ function withNotes(before?: Before) {
   return { ...fake, id, read, now, file: { id, name: 'notes.json' } };
 }
 const nothing = async () => {};
+/// With notes.json alone.
+async function pushNotes(drive: Drive, file: { id: string; name: string }, read: Cached, ops: Op[], before: () => Promise<void>) {
+  const out = await pushChanges(drive, new Map([[NOTES, file]]), new Map([[NOTES, read]]), ops, before);
+  return { file: out.files.get(NOTES)!, confirmed: out.confirmed.has(NOTES), failed: out.failed };
+}
 
 describe('subir', () => {
   it('mezcla y deja lo que no conoce', async () => {
@@ -95,9 +101,8 @@ describe('subir', () => {
     for (const bad of ['', '{"notes":[', '{}']) {
       const t = withNotes();
       t.files.get(t.id)!.text = bad;
-      await expect(pushNotes(t.drive, t.file, t.read, [put('a', 5)], nothing)).rejects.toMatchObject({
-        code: 'json-ilegible',
-      });
+      const out = await pushNotes(t.drive, t.file, t.read, [put('a', 5)], nothing);
+      expect(out).toMatchObject({ confirmed: false, failed: [{ code: 'json-ilegible' }] });
       expect(t.files.get(t.id)!.text).toBe(bad);
     }
   });
@@ -134,9 +139,13 @@ describe('el PC se cuela', () => {
       expect(pc.upload(file)).toBe(true);
     });
     t.files.get(t.id)!.text = pc.payload();
-    const file = { get text() { return t.files.get(t.id)!.text!; }, set text(v: string) { t.files.get(t.id)!.text = v; } };
+    const file = Object.defineProperty(pc.files(), NOTES, {
+      get: () => t.files.get(t.id)!.text!,
+      set: (v: string) => (t.files.get(t.id)!.text = v),
+    });
+    pc.pass(file);
     pc.download(file);
-    const read = { name: 'notes.json', md5: `md5:${file.text}`, root: t.now() };
+    const read = { name: NOTES, md5: `md5:${file[NOTES]}`, root: t.now() };
     const has = (id: string) => (t.now().notes as Json[]).some((n) => n.id === id);
     const run = () => pushNotes(t.drive, t.file, read, [put('movil', 50)], nothing);
     const patches = () => t.calls.filter((c) => c.startsWith('PATCH')).length;
@@ -148,11 +157,9 @@ describe('el PC se cuela', () => {
     const out = await x.run();
     expect(out.confirmed).toBe(true);
     expect([x.has('movil'), x.has('pc101')]).toEqual([true, false]);
-    x.pc.download(x.file);
-    expect(x.pc.upload(x.file)).toBe(true);
+    expect(x.pc.pass(x.file)).toBe(true);
     expect([x.has('movil'), x.has('pc101')]).toEqual([true, true]);
-    x.pc.download(x.file);
-    expect(x.pc.upload(x.file)).toBe(false);
+    expect(x.pc.pass(x.file)).toBe(false);
   });
 
   it('entre la subida y la consulta: lo ve, mezcla y sube otra vez', async () => {
@@ -173,6 +180,82 @@ describe('el PC se cuela', () => {
     expect(out.confirmed).toBe(false);
     expect(t.calls.filter((c) => c.startsWith('PATCH'))).toHaveLength(3);
     expect(out.file.root).toEqual(t.now());
+  });
+});
+
+describe('varios archivos', () => {
+  const LOG = { projects: [], sessions: [{ id: 's', updated: 1 }], raiz: 1 };
+  function withBoth(before?: Before) {
+    const t = withNotes(before);
+    const text = JSON.stringify(LOG);
+    const id = t.add(TRACKING, 'carpeta', text);
+    const files = new Map([[NOTES, t.file], [TRACKING, { id, name: TRACKING }]]);
+    const read = new Map<string, Cached>([
+      [NOTES, t.read], [TRACKING, { name: TRACKING, md5: `md5:${text}`, root: LOG }],
+    ]);
+    const log = () => JSON.parse(t.files.get(id)!.text!) as Json;
+    const patches = () => t.calls.filter((c) => c.startsWith('PATCH')).map((c) => (c.endsWith(id) ? TRACKING : NOTES));
+    return { ...t, logId: id, both: files, all: read, log, patches };
+  }
+  const kill: Op = { key: 's:s', kind: 'del', updated: 9, sent: 0 };
+  const session: Op = { key: 's:z', kind: 'put', updated: 9, element: { id: 'z', updated: 9 }, sent: 0 };
+
+  it('una sesión nueva solo escribe tracking.json, y la copia previa se hace una vez', async () => {
+    const t = withBoth();
+    const copy = vi.fn(nothing);
+    const out = await pushChanges(t.drive, t.both, t.all, [session, put('b', 5)], copy);
+    expect(t.log()).toEqual({ ...LOG, sessions: [LOG.sessions[0], { id: 'z', updated: 9 }] });
+    expect(copy).toHaveBeenCalledTimes(1);
+    expect([...out.confirmed]).toEqual([NOTES, TRACKING]);
+    const alone = withBoth();
+    await pushChanges(alone.drive, alone.both, alone.all, [session], nothing);
+    expect(alone.patches()).toEqual([TRACKING]);
+  });
+
+  it('al borrar, primero la marca y después la sesión', async () => {
+    const t = withBoth();
+    await pushChanges(t.drive, t.both, t.all, [kill], nothing);
+    expect(t.patches()).toEqual([NOTES, TRACKING]);
+    expect(t.now().deleted).toEqual({ 's:s': 9 });
+    expect(t.log().sessions).toEqual([]);
+  });
+
+  it('si la marca no se puede dejar, la sesión no se quita', async () => {
+    let n = 1;
+    const t = withBoth((method, path) => {
+      if (method === 'GET' && path === `/files/${t.id}`)
+        t.files.get(t.id)!.text = JSON.stringify({ ...ROOT, orderUpdated: ++n });
+    });
+    const out = await pushChanges(t.drive, t.both, t.all, [kill, session], nothing);
+    expect([...out.confirmed]).toEqual([TRACKING]);
+    expect((t.log().sessions as Json[]).map((s) => s.id)).toEqual(['s', 'z']);
+  });
+
+  it('un archivo dañado no se toca ni frena a los demás', async () => {
+    const t = withBoth();
+    t.files.get(t.logId)!.text = '{"sessions":[';
+    const out = await pushChanges(t.drive, t.both, t.all, [session, put('b', 5)], nothing);
+    expect([...out.confirmed]).toEqual([NOTES]);
+    expect(out.failed).toMatchObject([{ code: 'json-ilegible' }]);
+    expect(t.files.get(t.logId)!.text).toBe('{"sessions":[');
+    // Known to be damaged beforehand, not even the mark goes up.
+    const known = withBoth();
+    known.both.delete(TRACKING);
+    await pushChanges(known.drive, known.both, known.all, [kill], nothing);
+    expect(known.calls).toEqual([]);
+    // And with notes.json damaged, a session still can.
+    const notes = withBoth();
+    notes.both.delete(NOTES);
+    await pushChanges(notes.drive, notes.both, notes.all, [kill, session], nothing);
+    expect((notes.log().sessions as Json[]).map((s) => s.id)).toEqual(['s', 'z']);
+  });
+
+  it('sin conexión o sin copia previa, no sigue con el resto', async () => {
+    const t = withBoth();
+    await expect(
+      pushChanges(t.drive, t.both, t.all, [session, put('b', 5)], () => Promise.reject(new Error('sin copia'))),
+    ).rejects.toThrow('sin copia');
+    expect(t.patches()).toEqual([]);
   });
 });
 

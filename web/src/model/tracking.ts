@@ -20,7 +20,9 @@ export interface Project {
 
 export interface Session {
   id: string;
+  /// To show: never empty.
   task: string;
+  rawTask: string;
   project: string;
   start: number;
   /// 0 while it runs.
@@ -46,6 +48,7 @@ export const readSessions = (root: Json): Session[] =>
     .map((o) => ({
       id: str(o.id),
       task: str(o.task).trim() || 'Sin tarea',
+      rawTask: str(o.task).trim(),
       project: str(o.project),
       start: num(o.start),
       end: num(o.end),

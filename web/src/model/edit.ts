@@ -1,30 +1,39 @@
 import { dateOf, dayOf, timeLabel } from './dates';
 import { type Json, num, objects, str } from './json';
-import { type Del, noteKey, type Put, sameContent } from './merge';
+import { type Del, keyFor, type Prefix, type Put, sameContent } from './merge';
 import type { NoteType } from './notes';
 
-/// Changes to a note, as entries for merge.ts. They work on the raw object, so
-/// every field that is not being changed stays.
+/// Changes to a note, or to anything else, as entries for merge.ts. They work on the
+/// raw object, so every field that is not being changed stays.
 
 /// After the version being edited, even if the computer's clock runs ahead: if not,
 /// an edit made on top of it would lose to it.
 const stamp = (note: Json, now: number): number => Math.max(now, num(note.updated) + 1);
 
 /// `undefined` takes a field out. Null if nothing really changes.
-export function patchNote(note: Json, patch: Json, now: number): Put | null {
-  const element: Json = { ...note, ...patch };
+export function patchElement(prefix: Prefix, old: Json, patch: Json, now: number): Put | null {
+  const element: Json = { ...old, ...patch };
   for (const [k, v] of Object.entries(patch)) if (v === undefined) delete element[k];
-  if (sameContent(element, note)) return null;
-  element.updated = stamp(note, now);
-  return { key: noteKey(str(note.id)), kind: 'put', updated: num(element.updated), element, sent: 0 };
+  if (sameContent(element, old)) return null;
+  element.updated = stamp(old, now);
+  return putOf(prefix, element);
 }
 
-export const deleteNote = (note: Json, now: number): Del => ({
-  key: noteKey(str(note.id)),
-  kind: 'del',
-  updated: Math.max(now, num(note.updated)),
+export const putOf = (prefix: Prefix, element: Json): Put => ({
+  key: keyFor(prefix, str(element.id)),
+  kind: 'put',
+  updated: num(element.updated),
+  element,
   sent: 0,
 });
+export const deleteElement = (prefix: Prefix, old: Json, now: number): Del => ({
+  key: keyFor(prefix, str(old.id)),
+  kind: 'del',
+  updated: Math.max(now, num(old.updated)),
+  sent: 0,
+});
+export const patchNote = (note: Json, patch: Json, now: number) => patchElement('n', note, patch, now);
+export const deleteNote = (note: Json, now: number) => deleteElement('n', note, now);
 
 export interface NewNote {
   type: Exclude<NoteType, 'voice'>;
@@ -63,7 +72,7 @@ export function createNote(n: NewNote, id: string, now: number): Put {
     updated: now,
   };
   if (element.area === undefined) delete element.area;
-  return { key: noteKey(id), kind: 'put', updated: now, element, sent: 0 };
+  return putOf('n', element);
 }
 
 /// Notes in the default area do not store it (Store::setNoteArea()).

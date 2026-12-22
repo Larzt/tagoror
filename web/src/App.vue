@@ -13,6 +13,7 @@ import Nueva from './views/Nueva.vue';
 import Notas from './views/Notas.vue';
 import Planner from './views/Planner.vue';
 import Seguimiento from './views/Seguimiento.vue';
+import Sesion from './views/Sesion.vue';
 
 const TABS: { id: string; nombre: string; icono: NombreIcono }[] = [
   { id: 'notas', nombre: 'Notas', icono: 'notas' },
@@ -31,6 +32,10 @@ const creando = computed(
 );
 const nota = computed(() =>
   actual.value === 'notas' && detalle.value !== 'nueva' ? detalle.value : '',
+);
+/// The session form, "nueva" for another one.
+const sesion = computed(() =>
+  actual.value === 'seguimiento' && datos.seguimientoEditable ? detalle.value : '',
 );
 const enMarcha = computed(() => datos.abiertas[0]);
 /// Hours and minutes: the tab has no room for the seconds.
@@ -69,17 +74,18 @@ const recargar = () => location.reload();
     </button>
     <div class="contenido">
       <Nueva v-if="creando" :area="subdetalle" />
+      <Sesion v-if="sesion" :id="sesion" :key="sesion" />
       <Nota v-if="nota" :id="nota" :key="nota" />
       <KeepAlive>
         <Notas v-if="actual === 'notas' && !nota && !creando" />
       </KeepAlive>
       <!-- With v-if alone every section gets the same key, and KeepAlive reuses the first. -->
       <KeepAlive>
-        <component :is="VIEWS[actual]" v-if="VIEWS[actual]" :key="actual" />
+        <component :is="VIEWS[actual]" v-if="VIEWS[actual] && !sesion" :key="actual" />
       </KeepAlive>
       <Mas v-if="actual === 'mas'" :pagina="detalle" />
     </div>
-    <nav v-if="!nota && !creando" aria-label="Principal">
+    <nav v-if="!nota && !creando && !sesion" aria-label="Principal">
       <a
         v-for="t in TABS"
         :key="t.id"

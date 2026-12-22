@@ -34,7 +34,7 @@ const MODOS: { id: Modo; nombre: string; detalle: string }[] = [
   {
     id: 'real',
     nombre: 'Editar mis notas',
-    detalle: 'Los cambios llegan al ordenador. Antes del primero se guarda una copia con fecha en Tagoror-copias.',
+    detalle: 'También el seguimiento y las colecciones. Los cambios llegan al ordenador; antes del primero se guarda una copia con fecha en Tagoror-copias.',
   },
 ];
 function elegir(modo: Modo) {
@@ -113,8 +113,8 @@ async function olvidar() {
       <p class="pie">
         {{
           datos.modo === 'lectura'
-            ? 'Ahora el móvil solo lee. Para cambiar notas aquí, entra en Sincronización.'
-            : 'Aquí se cambian las notas. Lo demás, por ahora, en el ordenador.'
+            ? 'Ahora el móvil solo lee. Para cambiar cosas aquí, entra en Sincronización.'
+            : 'Aquí se cambian las notas, el seguimiento y las colecciones. Lo demás, por ahora, en el ordenador.'
         }}
       </p>
     </main>

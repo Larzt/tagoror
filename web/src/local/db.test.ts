@@ -76,6 +76,34 @@ describe('caché local', () => {
     vi.unstubAllGlobals();
   });
 
+  it('actualiza la de la fase 3 con sus cambios sin subir, y esa versión ya no la abre', async () => {
+    vi.resetModules();
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    const op: Op = { key: 'n:a', kind: 'del', updated: 1, sent: 0 };
+    await new Promise<void>((resolve) => {
+      const request = indexedDB.open('tagoror', 2);
+      request.onupgradeneeded = () => {
+        for (const name of ['files', 'images']) request.result.createObjectStore(name, { keyPath: 'name' });
+        request.result.createObjectStore('meta').put({ account: 'a', readAt: 1, modo: 'real', backedUp: 7 }, 'meta');
+        request.result.createObjectStore('ops', { keyPath: 'key' }).put(op);
+      };
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+    });
+    const got = await (await import('./db')).load();
+    expect([got.ops, got.meta?.modo, got.meta?.backedUpFor]).toEqual([[op], 'real', undefined]);
+    await expect(
+      new Promise((resolve, reject) => {
+        const old = indexedDB.open('tagoror', 2);
+        old.onsuccess = resolve;
+        old.onerror = () => reject(old.error);
+      }),
+    ).rejects.toMatchObject({ name: 'VersionError' });
+    vi.unstubAllGlobals();
+  });
+
   it('espera un momento a que la versión anterior suelte la base', async () => {
     vi.resetModules();
     vi.stubGlobal('indexedDB', new IDBFactory());

@@ -31,6 +31,8 @@ export interface Collection {
   name: string;
   unit: string;
   states: State[];
+  /// Whether the file has them: made-up ones cannot be written in an item.
+  ownStates: boolean;
   fields: string[];
   custom: { key: string; name: string }[];
   sort: SortKey;
@@ -64,6 +66,8 @@ export interface Item {
 
 export const ratingName = (r: number): string => RATINGS[r] ?? '';
 export const finalState = (c: Collection): string => c.states.at(-1)?.id ?? '';
+export const inProgress = (c: Collection, state: string): boolean =>
+  c.states.some((s) => s.id === state && s.inProgress);
 export const progressState = (c: Collection): string => c.states.find((s) => s.inProgress)?.id ?? '';
 
 export const readCollections = (root: Json): Collection[] =>
@@ -83,6 +87,7 @@ export const readCollections = (root: Json): Collection[] =>
         states: states.length
           ? states
           : words.states.map(([name, inProgress]) => ({ id: name, name, inProgress })),
+        ownStates: states.length > 0,
         fields: strings(o.fields),
         custom: objects(o.custom).map((f) => ({ key: str(f.key), name: str(f.name) })),
         sort,
@@ -92,8 +97,9 @@ export const readCollections = (root: Json): Collection[] =>
     })
     .sort((a, b) => a.pos - b.pos);
 
-export const readItems = (root: Json): Item[] =>
-  objects(root.items).map((o) => ({
+export const readItems = (root: Json): Item[] => objects(root.items).map(readItem);
+function readItem(o: Json): Item {
+  return {
     id: str(o.id),
     collection: str(o.collection),
     title: str(o.title).trim() || 'Sin título',
@@ -116,7 +122,8 @@ export const readItems = (root: Json): Item[] =>
     synopsis: str(o.synopsis),
     note: str(o.note),
     extra: isObject(o.extra) ? o.extra : {},
-  }));
+  };
+}
 
 /// 0–100, or -1 without a total.
 export const percent = (i: Item): number =>
@@ -164,3 +171,32 @@ export function sortedItems(
 
 export const itemMatches = (i: Item, query: string): boolean =>
   contains(query, i.title, i.author, ...i.tags);
+
+// Changes, as patches of the raw item for patchElement().
+
+/// CollectionsView::addPages() and its editor: never beyond the total, and reaching it
+/// does not finish the item.
+export const pagePatch = (raw: Json, page: number): Json => {
+  const { total } = readItem(raw);
+  return { progress: Math.max(0, total > 0 ? Math.min(page, total) : page) };
+};
+export const addPages = (raw: Json, pages: number): Json =>
+  pagePatch(raw, readItem(raw).progress + pages);
+
+export const ratingPatch = (rating: number): Json => ({ rating: clamp(rating, 0, 5) });
+
+/// Coll::setState()
+export function statePatch(raw: Json, c: Collection, state: string, now: number): Json {
+  const item = readItem(raw);
+  if (item.state === state || !c.ownStates || !c.states.some((s) => s.id === state)) return {};
+  const final = finalState(c);
+  const patch: Json = { state };
+  if (inProgress(c, state) && !item.started) patch.started = now;
+  if (state === final) {
+    patch.finished = now;
+    if (item.total > 0 && c.fields.includes('progress')) patch.progress = item.total;
+  } else if (item.state === final) {
+    patch.finished = 0;
+  }
+  return patch;
+}

@@ -15,6 +15,8 @@ export interface Meta {
   modo?: Modo;
   /// When the copies were made before the first upload; 0 if not yet.
   backedUp?: number;
+  /// For which delivery they were made: writing to more files asks for new ones.
+  backedUpFor?: string;
 }
 export interface CachedImage {
   name: string;
@@ -24,7 +26,9 @@ export interface CachedImage {
 }
 
 const NAME = 'tagoror';
-const VERSION = 2;
+/// 3: changes to more than notes. The stores are the same, but a page still running
+/// the previous version would take those for notes, so it must not open this.
+const VERSION = 3;
 const BLOCKED_MS = 3000;
 const STORES = ['files', 'images', 'meta', 'ops'];
 
@@ -50,7 +54,7 @@ function open(): Promise<IDBDatabase> {
         base.createObjectStore('images', { keyPath: 'name' });
         base.createObjectStore('meta');
       }
-      base.createObjectStore('ops', { keyPath: 'key' });
+      if (!base.objectStoreNames.contains('ops')) base.createObjectStore('ops', { keyPath: 'key' });
     };
     request.onsuccess = () => {
       // iOS closes it behind the app's back after a while in the background.

@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import {
+  addPages,
   defaultAscending,
   finalState,
+  inProgress,
   type Item,
   itemMatches,
+  pagePatch,
   percent,
   progressState,
   ratingName,
+  ratingPatch,
   SORT_KEYS,
   type SortKey,
   sortedItems,
@@ -17,10 +21,13 @@ import { str } from '../model/json';
 import { useDatos } from '../stores/datos';
 import { recordarDesplazamiento } from '../ui/desplazamiento';
 import Hoja from '../ui/Hoja.vue';
+import AvisoSesion from '../ui/AvisoSesion.vue';
+import Estado from '../ui/Estado.vue';
 import Icono from '../ui/Icono.vue';
 import Portada from '../ui/Portada.vue';
 import { enlace } from '../ui/ruta';
 import { hoy } from '../ui/tiempo';
+import { ignorarToques } from '../ui/toques';
 
 const PRIORITIES = ['', 'Baja', 'Media', 'Alta'];
 const datos = useDatos();
@@ -32,7 +39,9 @@ const orden = ref<{ key: SortKey; ascending: boolean } | null>(null);
 const ordenando = ref(false);
 const buscando = ref(false);
 const busqueda = ref('');
-const abierto = ref<Item | null>(null);
+/// By id: what is on the sheet changes along with the data.
+const abiertoId = ref('');
+const abierto = computed(() => datos.elementos.find((i) => i.id === abiertoId.value));
 const campo = ref<HTMLInputElement | null>(null);
 const lista = ref<HTMLElement | null>(null);
 const alDesplazar = recordarDesplazamiento(lista);
@@ -101,6 +110,37 @@ const propios = (i: Item) =>
     .map((f) => ({ ...f, value: str(i.extra[f.key]).trim() }))
     .filter((f) => f.value);
 
+/// The buttons the desktop offers: the page while it is in progress, the rating once
+/// finished.
+const conPaginas = (i: Item) =>
+  datos.coleccionesEditable && tiene('progress') && !!coleccion.value && inProgress(coleccion.value, i.state);
+const valorable = (i: Item) => datos.coleccionesEditable && tiene('rating') && terminado(i);
+const movible = computed(() => datos.coleccionesEditable && !!coleccion.value?.ownStates);
+const mover = (i: Item, state: string) => datos.cambiarEstado(i.id, coleccion.value!, state);
+/// From the list: the item leaves its place, and another one gets under the finger.
+function moverDesdeLista(i: Item, state: string) {
+  ignorarToques();
+  mover(i, state);
+}
+const avanzar = (i: Item, n: number) => datos.cambiarElemento(i.id, (raw) => addPages(raw, n));
+
+/// The item whose page is being typed. In the list and not in the sheet: iOS moves a
+/// dialog when the keyboard opens.
+const escribiendo = ref('');
+const pagina = ref('');
+const campoPagina = ref<HTMLInputElement[]>([]);
+function escribir(i: Item) {
+  escribiendo.value = i.id;
+  pagina.value = i.progress ? String(i.progress) : '';
+  void nextTick(() => campoPagina.value[0]?.select());
+}
+function guardarPagina(i: Item) {
+  const page = Number(pagina.value.trim());
+  if (pagina.value.trim() && Number.isInteger(page) && page >= 0)
+    datos.cambiarElemento(i.id, (raw) => pagePatch(raw, page));
+  escribiendo.value = '';
+}
+
 function cambiar(id: string) {
   elegida.value = id;
   pestana.value = orden.value = null;
@@ -135,6 +175,7 @@ function buscar() {
         </label>
         <template v-else>{{ coleccion?.name || 'Colecciones' }}</template>
       </h1>
+      <Estado v-if="datos.modo !== 'lectura'" breve />
       <template v-if="coleccion">
         <button class="icono" :aria-label="buscando ? 'Cerrar búsqueda' : 'Buscar'" @click="buscar">
           <Icono :nombre="buscando ? 'cerrar' : 'buscar'" />
@@ -166,29 +207,61 @@ function buscar() {
       </button>
     </div>
     <main ref="lista" @scroll.passive="alDesplazar">
-      <button v-for="i in tarjetas" :key="i.id" class="tarjeta curso" @click="abierto = i">
-        <div class="arriba">
-          <Portada :item="i" grande />
-          <div>
-            <small v-if="i.started">DESDE EL {{ fecha(i.started).toUpperCase() }}</small>
-            <h2>{{ i.title }}</h2>
-            <p>{{ [i.author, i.year || ''].filter(Boolean).join(' · ') }}</p>
+      <AvisoSesion v-if="datos.modo !== 'lectura'" />
+      <section v-for="i in tarjetas" :key="i.id" class="tarjeta curso">
+        <button class="abrir" @click="abiertoId = i.id">
+          <div class="arriba">
+            <Portada :item="i" grande />
+            <div>
+              <small v-if="i.started">DESDE EL {{ fecha(i.started).toUpperCase() }}</small>
+              <h2>{{ i.title }}</h2>
+              <p>{{ [i.author, i.year || ''].filter(Boolean).join(' · ') }}</p>
+            </div>
           </div>
+          <template v-if="percent(i) >= 0 && tiene('progress')">
+            <div class="barra"><div :style="{ width: `${percent(i)}%` }"></div></div>
+            <div class="paginas">
+              <span>{{ unidad }} <strong>{{ i.progress }}</strong> / {{ i.total }}</span>
+              <span>quedan {{ Math.max(0, i.total - i.progress) }}</span>
+            </div>
+          </template>
+        </button>
+        <form
+          v-if="escribiendo === i.id && conPaginas(i)"
+          class="acciones"
+          @submit.prevent="guardarPagina(i)"
+        >
+          <input
+            ref="campoPagina"
+            v-model="pagina"
+            inputmode="numeric"
+            enterkeyhint="done"
+            :aria-label="i.total ? `Página, de ${i.total}` : 'Página'"
+          />
+          <button type="button" @click="escribiendo = ''">Cancelar</button>
+          <button class="fuerte">Guardar</button>
+        </form>
+        <div v-else-if="conPaginas(i) || movible" class="acciones">
+          <template v-if="conPaginas(i)">
+            <button :aria-label="`Avanzar 10 ${unidad}`" @click="avanzar(i, 10)">+10</button>
+            <button :aria-label="`Avanzar 25 ${unidad}`" @click="avanzar(i, 25)">+25</button>
+            <button aria-label="Escribir la página" @click="escribir(i)">{{ unidad }} …</button>
+          </template>
+          <button
+            v-if="movible"
+            class="fuerte"
+            @click="moverDesdeLista(i, finalState(coleccion!))"
+          >
+            {{ coleccion!.states.at(-1)!.name }}
+          </button>
         </div>
-        <template v-if="percent(i) >= 0 && tiene('progress')">
-          <div class="barra"><div :style="{ width: `${percent(i)}%` }"></div></div>
-          <div class="paginas">
-            <span>{{ unidad }} <strong>{{ i.progress }}</strong> / {{ i.total }}</span>
-            <span>quedan {{ Math.max(0, i.total - i.progress) }}</span>
-          </div>
-        </template>
-      </button>
+      </section>
 
       <h2 v-if="cola.length" class="rotulo">
         <span>A CONTINUACIÓN</span><span>{{ Math.min(3, cola.length) }} de {{ cola.length }}</span>
       </h2>
       <div class="filas">
-        <button v-for="i in [...filas, ...cola.slice(0, 3)]" :key="i.id" @click="abierto = i">
+        <button v-for="i in [...filas, ...cola.slice(0, 3)]" :key="i.id" @click="abiertoId = i.id">
           <Portada :item="i" />
           <div>
             <strong>{{ i.title }}</strong>
@@ -215,7 +288,7 @@ function buscar() {
       </button>
     </Hoja>
 
-    <Hoja v-if="abierto" :titulo="abierto.title" @cerrar="abierto = null">
+    <Hoja v-if="abierto" :titulo="abierto.title" @cerrar="abiertoId = ''">
       <div class="ficha">
         <Portada :item="abierto" grande />
         <dl>
@@ -238,6 +311,43 @@ function buscar() {
           <template v-for="f in propios(abierto)" :key="f.key"><dt>{{ f.name }}</dt><dd>{{ f.value }}</dd></template>
         </dl>
       </div>
+      <div v-if="conPaginas(abierto)" class="acciones">
+        <button v-for="n in [10, 25]" :key="n" @click="avanzar(abierto, n)">+{{ n }} {{ unidad }}</button>
+      </div>
+      <template v-if="movible">
+        <h3>Estado</h3>
+        <div class="acciones" role="group" aria-label="Estado">
+          <button
+            v-for="s in coleccion!.states"
+            :key="s.id"
+            :aria-pressed="s.id === abierto.state"
+            @click="mover(abierto, s.id)"
+          >
+            {{ s.name }}
+          </button>
+        </div>
+      </template>
+      <template v-if="valorable(abierto)">
+        <h3>Valoración</h3>
+        <div class="acciones" role="group" aria-label="Valoración">
+          <button
+            v-for="r in 5"
+            :key="r"
+            :aria-label="`${r}: ${ratingName(r)}`"
+            :aria-pressed="r === abierto.rating"
+            @click="datos.cambiarElemento(abierto.id, () => ratingPatch(r))"
+          >
+            {{ r }}
+          </button>
+        </div>
+        <button
+          v-if="abierto.rating"
+          class="quitar"
+          @click="datos.cambiarElemento(abierto.id, () => ratingPatch(0))"
+        >
+          Quitar la valoración
+        </button>
+      </template>
       <p v-if="abierto.tags.length" class="etiquetas">
         <span v-for="t in abierto.tags" :key="t">{{ t }}</span>
       </p>
@@ -274,9 +384,64 @@ function buscar() {
   outline: 2px solid var(--accent);
 }
 .curso {
-  width: 100%;
   padding: 16px;
+}
+.abrir {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
   text-align: left;
+}
+.acciones {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0 0;
+}
+.acciones :is(button, input) {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: none;
+  font-size: 14px;
+}
+.acciones input {
+  padding: 0 12px;
+  font-size: 16px;
+}
+.acciones .fuerte {
+  flex-grow: 1.6;
+  border: 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.acciones [aria-pressed='true'] {
+  border-color: var(--accent);
+  background: rgba(124, 156, 255, 0.2);
+  font-weight: 600;
+}
+h3 {
+  margin: 16px 0 -6px;
+  font-size: 14px;
+  color: var(--soft);
+}
+.quitar {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 14px;
+  color: var(--link);
+}
+.etiquetas,
+.texto,
+.enlace {
+  margin-top: 14px;
 }
 .arriba {
   display: flex;
@@ -396,7 +561,7 @@ dd {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 0 0 12px;
+  margin-bottom: 12px;
 }
 .etiquetas span {
   padding: 3px 9px;
@@ -410,6 +575,5 @@ dd {
   align-items: center;
   gap: 8px;
   min-height: 44px;
-  margin-top: 8px;
 }
 </style>

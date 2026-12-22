@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { Desktop } from './desktop.testing';
 import {
-  addItem, areaField, createNote, deleteNote, type Draft, draftOf, draftPatch, dueFields, patchNote, removeItem, setItem,
+  addItem, areaField, createNote, deleteElement, deleteNote, type Draft, draftOf, draftPatch, dueFields, patchElement, patchNote, putOf, removeItem, setItem,
 } from './edit';
 import type { Json } from './json';
-import { applyOps, type Op, reopen, sameContent, settle } from './merge';
-import { pushNotes } from '../google/push';
+import * as merge from './merge';
+import { alive, COLLECTIONS, NOTES, type Op, type Prefix, sameContent, TRACKING, type World } from './merge';
+import type { DriveFile } from '../google/drive';
+import type { Cached } from '../google/pull';
+import { pushChanges, worldOf } from '../google/push';
+
+/// The same functions with notes.json alone.
+const applyOps = (root: Json, ops: Op[]): Json => merge.applyOps({ [NOTES]: root }, ops)[NOTES]!;
+const reopen = (root: Json, ops: Op[], now: number, keep: number) =>
+  merge.reopen({ [NOTES]: root }, ops, now, keep);
+const settle = (ops: Map<string, Op>, batch: Op[], root: Json, now: number) =>
+  merge.settle(ops, batch, { [NOTES]: root }, new Set([NOTES]), now);
 
 const put = (id: string, updated: number, extra: Json = {}): Op => ({
   key: `n:${id}`,
@@ -76,11 +86,11 @@ describe('orden', () => {
     const pc = new Desktop();
     pc.create('a', 'a', 1);
     pc.create('b', 'b', 2);
-    const file = { text: '' };
-    pc.upload(file);
-    file.text = JSON.stringify(applyOps(JSON.parse(file.text) as Json, [put('x', 10)]));
+    const drive = pc.files();
+    pc.pass(drive);
+    drive[NOTES] = JSON.stringify(applyOps(JSON.parse(drive[NOTES]!) as Json, [put('x', 10)]));
     pc.reorder(11);
-    pc.download(file);
+    pc.pass(drive);
     expect(pc.notes.map((n) => n.id)).toEqual(['x', 'a', 'b']);
   });
 });
@@ -223,12 +233,73 @@ describe('editar', () => {
   });
 });
 
-/// Two computers and a phone doing things at random. The phone uploads with the real
-/// pushNotes(), and before each of its requests (check, upload, check again, read)
-/// the others may do anything, the phone's own user included. Nobody's last word is
-/// lost, nothing counts as uploaded without being there, and they stop uploading.
+describe('varios archivos', () => {
+  const world: World = {
+    [NOTES]: drive([{ id: 'x', updated: 1 }], { deleted: { 's:muerta': 9 } }),
+    [TRACKING]: { projects: [{ id: 'p' }], sessions: [{ id: 'x', updated: 10, futuro: 1 }], raiz: 1 },
+    [COLLECTIONS]: { collections: [], items: [{ id: 'x', updated: 10 }] },
+  };
+  const change = (key: string, updated: number): Op => ({
+    key, kind: 'put', updated, element: { id: key.slice(2), updated }, sent: 0,
+  });
+  const kill = (key: string, updated: number): Op => ({ key, kind: 'del', updated, sent: 0 });
+
+  it('un cambio solo toca su archivo, aunque el id se repita en otro', () => {
+    const out = merge.applyOps(world, [change('s:x', 20)]);
+    expect(out[NOTES]).toBe(world[NOTES]);
+    expect(out[COLLECTIONS]).toBe(world[COLLECTIONS]);
+    expect(out[TRACKING]).toEqual({ ...world[TRACKING], sessions: [{ id: 'x', updated: 20, futuro: 1 }] });
+  });
+  it('lo nuevo va al final y no cuenta como un cambio de orden', () => {
+    const out = merge.applyOps(world, [change('i:y', 20)]);
+    expect((out[COLLECTIONS]!.items as Json[]).map((i) => i.id)).toEqual(['x', 'y']);
+    expect(out[NOTES]).toBe(world[NOTES]);
+  });
+  it('borrar una sesión la quita de su archivo y deja la marca en notes.json', () => {
+    const out = merge.applyOps(world, [kill('s:x', 20)]);
+    expect(out[TRACKING]!.sessions).toEqual([]);
+    expect(out[NOTES]!.deleted).toEqual({ 's:muerta': 9, 's:x': 20 });
+    expect(ids(out[NOTES]!)).toEqual(['x']);
+  });
+  it('un borrado del PC gana también a una edición anterior de la sesión', () => {
+    expect(merge.applyOps(world, [change('s:muerta', 9)])).toBe(world);
+    expect(merge.applyOps(world, [change('s:muerta', 10)])).not.toBe(world);
+  });
+  it('sin haber leído su archivo, el cambio espera entero', () => {
+    const { [TRACKING]: _, ...rest } = world;
+    expect(merge.applyOps(rest, [kill('s:x', 20), change('s:y', 5)])).toBe(rest);
+  });
+  it('lo que ya está marcado como borrado no se enseña aunque siga en su archivo', () => {
+    const half: World = { ...world, [TRACKING]: { sessions: [{ id: 'muerta', updated: 9 }, { id: 'viva', updated: 1 }] } };
+    expect(alive(half)[TRACKING]!.sessions).toEqual([{ id: 'viva', updated: 1 }]);
+    expect(alive(half)[COLLECTIONS]).toBe(half[COLLECTIONS]);
+  });
+  it('un borrado no se da por hecho hasta confirmar los dos archivos', () => {
+    const op = kill('s:x', 20);
+    const done = merge.applyOps(world, [op]);
+    const ops = new Map([[op.key, op]]);
+    for (const names of [[NOTES], [TRACKING]])
+      expect(merge.settle(ops, [op], done, new Set(names), 30).arrived).toEqual([]);
+    expect(merge.settle(ops, [op], done, new Set([NOTES, TRACKING]), 30).arrived).toEqual([{ ...op, sent: 30 }]);
+    // One of the two written over by a computer.
+    const sent = { ...op, sent: 30 };
+    for (const name of [NOTES, TRACKING])
+      expect(merge.reopen({ ...done, [name]: world[name]! }, [sent], 40, 99).batch).toEqual([op]);
+  });
+});
+
+/// Two computers and a phone doing things at random with the notes, the sessions and the
+/// items. The phone uploads with the real pushChanges(), and before each of its requests
+/// (reading each file, check, upload, check again, read again) the others may do
+/// anything, the phone's own user included; the computers too go request by request, so
+/// a pass is cut anywhere, also between a mark in notes.json and its file. Nobody's last
+/// word is lost, nothing counts as uploaded without being there, and they stop uploading.
 describe('dos ordenadores y un móvil a la vez', () => {
-  const SEQUENCES = 5000;
+  const SEQUENCES = Number(import.meta.env.VITE_SECUENCIAS ?? 5000);
+  const FIRST = Number(import.meta.env.VITE_SEMILLA ?? 1);
+  const PLACES: [Prefix, string, string][] = [
+    ['n', NOTES, 'notes'], ['s', TRACKING, 'sessions'], ['i', COLLECTIONS, 'items'],
+  ];
   function random(seed: number) {
     return (n: number) => {
       seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
@@ -236,85 +307,109 @@ describe('dos ordenadores y un móvil a la vez', () => {
     };
   }
 
-  it('acaban iguales, sin perder el último cambio de ninguna nota y sin bucles', async () => {
-    const crossed = { stat: 0, write: 0, confirm: 0, read: 0 };
+  it('acaban iguales, sin perder el último cambio de nada y sin bucles', async () => {
+    const crossed = { pull: 0, stat: 0, write: 0, confirm: 0, read: 0, mitad: 0 };
     let unconfirmed = 0;
-    for (let seed = 1; seed <= SEQUENCES; ++seed) {
+    for (let seed = FIRST; seed < FIRST + SEQUENCES; ++seed) {
       const rnd = random(seed);
-      const file = { text: new Desktop().payload() };
+      const files = new Desktop().files();
       const pcs = [new Desktop(), new Desktop()];
-      const parse = () => JSON.parse(file.text) as Json;
-      const look = () => ({ name: 'notes.json', md5: file.text, root: parse() });
+      const look = (name: string): Cached => ({
+        name, md5: files[name]!, root: JSON.parse(files[name]!) as Json,
+      });
+      const lookAll = () => new Map(PLACES.map(([, name]) => [name, look(name)]));
       let ops = new Map<string, Op>();
-      let read = look();
+      let read = lookAll();
       let now = 1000;
       let calm = false;
-      const last = new Map<string, string | null>(); // the newest word on each note
+      const last = new Map<string, string | null>(); // the newest word on each thing
       const pick = (list: Json[]) => list[rnd(list.length)];
 
       const others = () => {
         now += 1 + rnd(5);
         const title = `v${now}`;
         const pc = pcs[rnd(2)]!;
-        const n = pick(pc.notes);
-        switch (rnd(9)) {
-          case 0: pc.create(`p${now}`, title, now); last.set(`p${now}`, title); break;
-          case 1: if (n) { pc.edit(String(n.id), title, now); last.set(String(n.id), title); } break;
-          case 2: if (n) { pc.remove(String(n.id), now); last.set(String(n.id), null); } break;
+        const [kind] = PLACES[rnd(3)]!;
+        const n = pick(pc.lists[kind]);
+        const key = `${kind}:${String(n?.id)}`;
+        switch (rnd(12)) {
+          case 0: pc.create(`p${now}`, title, now, kind); last.set(`${kind}:p${now}`, title); break;
+          case 1: if (n) { pc.edit(String(n.id), title, now, kind); last.set(key, title); } break;
+          case 2: if (n) { pc.remove(String(n.id), now, kind); last.set(key, null); } break;
           case 3: if (pc.notes.length > 1) pc.reorder(now); break;
-          case 4: case 5: pc.download(file); break; // and it uploads later, whatever happens meanwhile
-          case 6: case 7: pc.upload(file); break;
-          case 8: phoneEdits(title); break;
+          case 4: phoneEdits(title); break;
+          default: for (let i = 1 + rnd(4); i > 0; --i) pc.step(files);
         }
       };
       const phoneEdits = (title: string) => {
-        const old = rnd(3) ? pick(applyOps(read.root, ops.values()).notes as Json[]) : undefined;
+        const [kind, name, list] = PLACES[rnd(3)]!;
+        const shown = alive(merge.applyOps(worldOf(read), ops.values()));
+        const old = rnd(3) ? pick(shown[name]![list] as Json[]) : undefined;
         const kill = !!old && rnd(3) === 0;
-        const op = !old ? put(`m${now}`, now, { title }) : kill ? deleteNote(old, now) : patchNote(old, { title }, now)!;
+        const op = !old
+          ? putOf(kind, { id: `m${now}`, title, updated: now })
+          : kill ? deleteElement(kind, old, now) : patchElement(kind, old, { title }, now)!;
         ops.set(op.key, op);
-        last.set(op.key.slice(2), kill ? null : title);
+        last.set(op.key, kill ? null : title);
       };
       const crossing = (step: keyof typeof crossed) => {
-        const was = file.text;
+        const was = JSON.stringify(files);
         if (!calm) for (let i = rnd(4); i > 0; --i) others();
-        if (file.text !== was) ++crossed[step];
+        if (JSON.stringify(files) !== was) ++crossed[step];
       };
 
-      let wrote = false;
-      let patched = false;
+      let wrote = '';
+      let patched = 0;
+      /// Each file as Drive last told the phone it was.
+      let told: Record<string, Json> = {};
+      const answer = (file: DriveFile) => {
+        const { md5, root } = look(file.name);
+        told[file.name] = root;
+        return { ...file, md5Checksum: md5 };
+      };
       const fake = {
-        stat: async () => {
+        stat: async (file: DriveFile) => {
           crossing(wrote ? 'confirm' : 'stat');
-          wrote = false;
-          return { id: 'n', name: 'notes.json', md5Checksum: file.text };
+          wrote = '';
+          return answer(file);
         },
-        readJson: async () => (crossing('read'), parse()),
-        writeJson: async (_: unknown, root: Json) => {
-          crossing('write');
-          wrote = patched = true;
-          file.text = JSON.stringify(root);
-          return { id: 'n', name: 'notes.json', md5Checksum: file.text };
+        readJson: async (file: DriveFile) => {
+          crossing('read');
+          return (told[file.name] = look(file.name).root);
+        },
+        writeJson: async (file: DriveFile, root: Json) => {
+          crossing(patched ? 'mitad' : 'write');
+          wrote = file.name;
+          ++patched;
+          files[file.name] = JSON.stringify(root);
+          return { ...file, md5Checksum: files[file.name] };
         },
       };
+      const there = new Map(PLACES.map(([, name]) => [name, { id: name, name }]));
       /// As the store does it.
       const phoneSyncs = async (): Promise<boolean> => {
-        patched = false;
-        read = look();
-        const { batch } = reopen(read.root, [...ops.values()], now, Infinity);
-        ops = new Map(batch.map((op) => [op.key, op]));
-        const out = await pushNotes(fake, { id: 'n', name: 'notes.json' }, read, batch, async () => {});
-        read = out.file;
-        if (!out.confirmed) {
-          ++unconfirmed;
-          return patched;
+        patched = 0;
+        const next = new Map<string, Cached>();
+        for (const k of rnd(2) ? [0, 1, 2] : [2, 1, 0]) {
+          crossing('pull');
+          const name = PLACES[k]![1];
+          next.set(name, look(name));
         }
-        const done = settle(ops, batch, read.root, now);
-        ops = done.ops;
-        // Nothing has happened since Drive was last asked: it must really be there.
-        const there = parse();
+        read = next;
+        told = { ...worldOf(read) };
+        const { batch } = merge.reopen(worldOf(read), [...ops.values()], now, Infinity);
+        ops = new Map(batch.map((op) => [op.key, op]));
+        const out = await pushChanges(fake, there, read, batch, async () => {});
+        read = out.files;
+        if (batch.length && out.confirmed.size < 3 && PLACES.some(([, n]) => patched && !out.confirmed.has(n)))
+          ++unconfirmed;
+        const done = merge.settle(ops, batch, worldOf(read), out.confirmed, now);
+        ops = new Map(
+          merge.reopen(worldOf(read), [...done.ops.values()], now, Infinity).batch.map((op) => [op.key, op]),
+        );
         for (const op of done.arrived)
-          expect(applyOps(there, [op]) === there, `semilla ${seed}: ${op.key} marcado sin estar`).toBe(true);
-        return patched;
+          expect(merge.applyOps(told, [op]) === told, `semilla ${seed}: ${op.key} marcado sin estar`).toBe(true);
+        return patched > 0;
       };
 
       for (let step = 0; step < 60; ++step) {
@@ -322,22 +417,28 @@ describe('dos ordenadores y un móvil a la vez', () => {
         else await phoneSyncs();
       }
       calm = true;
+      for (const pc of pcs) pc.upload(files); // the passes that were halfway
       let quiet = 0;
       for (let turn = 0; quiet < 3; ++turn) {
         if (turn > 30) throw new Error(`semilla ${seed}: no dejan de subir`);
         const pc = pcs[turn % 3];
-        const uploaded = pc ? (pc.download(file), pc.upload(file)) : await phoneSyncs();
+        const uploaded = pc ? pc.pass(files) : await phoneSyncs();
         quiet = uploaded ? 0 : quiet + 1;
       }
-      const final = parse();
-      const wanted = [...last].filter(([, t]) => t !== null).sort();
-      const got = (final.notes as Json[]).map((n) => [n.id, n.title]).sort();
-      expect(got, `semilla ${seed}`).toEqual(wanted);
-      for (const pc of pcs) expect(pc.notes.map((n) => n.id), `semilla ${seed}`).toEqual(ids(final));
+      for (const [kind, name, list] of PLACES) {
+        const final = look(name).root[list] as Json[];
+        const wanted = [...last].filter(([k, t]) => t !== null && k.startsWith(kind)).sort();
+        const got = final.map((n) => [`${kind}:${String(n.id)}`, n.title]).sort();
+        expect(got, `semilla ${seed}`).toEqual(wanted);
+        for (const pc of pcs)
+          expect(
+            (JSON.parse(pc.payload(name)) as Json)[list], `semilla ${seed}`,
+          ).toEqual(final);
+      }
       expect([...ops.values()].every((op) => op.sent > 0), `semilla ${seed}`).toBe(true);
     }
     // The crossings this is about did happen, many times.
     console.log(`${SEQUENCES} secuencias; cruces: ${JSON.stringify(crossed)}; sin confirmar: ${unconfirmed}`);
-    for (const n of Object.values(crossed)) expect(n).toBeGreaterThan(500);
-  }, 60_000);
+    if (SEQUENCES >= 5000) for (const n of Object.values(crossed)) expect(n).toBeGreaterThan(500);
+  }, 600_000);
 });

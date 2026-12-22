@@ -1,5 +1,4 @@
-import type { Json } from '../model/json';
-import { applyOps, type Op, sameContent } from '../model/merge';
+import { applyOps, filesOf, isMarked, NOTES, type Op, sameContent, type World } from '../model/merge';
 import { type Drive, DriveError, type DriveFile, ROOT_FOLDER } from './drive';
 import { type Cached, FILES, readFile } from './pull';
 
@@ -11,48 +10,95 @@ const UPLOADS = 3;
 const CHECKS = 6;
 
 export interface Pushed {
-  /// The file as it was last seen in Drive.
-  file: Cached;
-  /// Whether every change was seen there after uploading, or had already lost.
-  confirmed: boolean;
+  /// The files as they were last seen in Drive.
+  files: Map<string, Cached>;
+  /// Those where every change was seen after uploading, or had already lost.
+  confirmed: Set<string>;
+  /// Those that could not be read or written. The others went on.
+  failed: DriveError[];
 }
 
-/// Uploads these changes to notes.json, merged with what Drive has right now, and
-/// looks again: only what is still there counts as uploaded. If someone wrote over
-/// it, their file is merged and uploaded, up to three times.
+type Writer = Pick<Drive, 'stat' | 'readJson' | 'writeJson'>;
+
+export const worldOf = (files: ReadonlyMap<string, Cached>): World =>
+  Object.fromEntries([...files].map(([name, f]) => [name, f.root]));
+
+/// Uploads these changes, merged with what Drive has right now, and looks again: only
+/// what is still there counts as uploaded.
+///
+/// notes.json goes first because it carries the marks of what was deleted: an element
+/// is only taken out of its file once its mark is in Drive. The other way round, a
+/// computer that still has it would put it back.
+///
+/// `files` are the ones that can be written to; the changes of the others wait.
+export async function pushChanges(
+  drive: Writer,
+  files: ReadonlyMap<string, DriveFile>,
+  read: ReadonlyMap<string, Cached>,
+  batch: Op[],
+  beforeWriting: () => Promise<void>,
+): Promise<Pushed> {
+  const out: Pushed = { files: new Map(read), confirmed: new Set(), failed: [] };
+  const usable = (name: string) => files.has(name) && read.has(name);
+  const ops = batch.filter((op) => filesOf(op).every(usable));
+  let copied = false;
+  const prepare = async () => {
+    if (!copied) await beforeWriting();
+    copied = true;
+  };
+
+  for (const name of new Set([NOTES, ...ops.flatMap(filesOf)])) {
+    if (!usable(name)) continue;
+    const mine = () =>
+      name === NOTES ? ops : ops.filter((op) => op.kind === 'put' || isMarked(worldOf(out.files), op));
+    try {
+      if (await pushFile(drive, files.get(name)!, out.files, mine, prepare)) out.confirmed.add(name);
+    } catch (e) {
+      // Without a connection, a session or its copy, there is nothing to go on with.
+      const own = e instanceof DriveError && !['token-caducado', 'sin-conexion'].includes(e.code);
+      if (!own || !copied) throw e;
+      out.failed.push(e);
+    }
+  }
+  return out;
+}
+
+/// One file. If someone wrote over it, theirs is merged and uploaded, up to three
+/// times. Whether it was confirmed; `seen` is kept up to date.
 ///
 /// Drive cannot be asked to write "only if nobody else has". What a computer uploads
 /// between the check and the upload is replaced here, but that computer still has it
 /// and puts it back on its next pass: the content is no longer the one it left.
-export async function pushNotes(
-  drive: Pick<Drive, 'stat' | 'readJson' | 'writeJson'>,
+async function pushFile(
+  drive: Writer,
   file: DriveFile,
-  read: Cached,
-  ops: Op[],
+  seen: Map<string, Cached>,
+  ops: () => Op[],
   beforeWriting: () => Promise<void>,
-): Promise<Pushed> {
-  let current = read;
-  let ready = false;
+): Promise<boolean> {
+  const { name } = file;
   let uploads = 0;
   for (let checks = 0; ; ++checks) {
-    const merged: Json = applyOps(current.root, ops);
-    if (sameContent(merged, current.root)) return { file: current, confirmed: true };
-    if (uploads === UPLOADS || checks === CHECKS) return { file: current, confirmed: false };
-    if (!ready) await beforeWriting();
-    ready = true;
+    const current = seen.get(name)!;
+    const merged = applyOps(worldOf(seen), ops())[name]!;
+    if (sameContent(merged, current.root)) return true;
+    if (uploads === UPLOADS || checks === CHECKS) return false;
+    await beforeWriting();
 
     const before = await drive.stat(file);
     if (!before.md5Checksum) throw new DriveError('google-error', 'archivo sin md5');
     if (before.md5Checksum !== current.md5) {
-      current = await readFile(drive, before);
+      seen.set(name, await readFile(drive, before));
       continue;
     }
     const written = await drive.writeJson(file, merged);
     ++uploads;
     const after = await drive.stat(file);
-    if (written.md5Checksum && after.md5Checksum === written.md5Checksum)
-      return { file: { name: current.name, md5: written.md5Checksum, root: merged }, confirmed: true };
-    current = await readFile(drive, after);
+    if (written.md5Checksum && after.md5Checksum === written.md5Checksum) {
+      seen.set(name, { name, md5: written.md5Checksum, root: merged });
+      return true;
+    }
+    seen.set(name, await readFile(drive, after));
   }
 }
 

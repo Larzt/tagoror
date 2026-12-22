@@ -6,7 +6,8 @@ import { enlace } from './ruta';
 import { hoy } from './tiempo';
 
 /// The dot at the top: green, what is shown is what Drive has; amber, it is the
-/// copy on this phone.
+/// copy on this phone. `breve` leaves the time out, where the title needs the room.
+defineProps<{ breve?: boolean }>();
 const datos = useDatos();
 const cuando = computed(() => {
   if (!datos.leidoEn) return 'sin leer';
@@ -25,7 +26,7 @@ const texto = computed(() => {
     :href="enlace('mas', 'sincronizacion')"
     :aria-label="`${bien ? 'Al día con Drive' : 'Copia guardada en el móvil'}, ${texto}`"
   >
-    <span :class="{ bien }"></span>{{ texto }}
+    <span :class="{ bien }"></span>{{ breve && !datos.pendientes ? '' : texto }}
   </a>
 </template>
 
