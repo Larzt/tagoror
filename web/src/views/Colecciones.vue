@@ -132,7 +132,19 @@ const campoPagina = ref<HTMLInputElement[]>([]);
 function escribir(i: Item) {
   escribiendo.value = i.id;
   pagina.value = i.progress ? String(i.progress) : '';
-  void nextTick(() => campoPagina.value[0]?.select());
+  void nextTick(() => {
+    campoPagina.value[0]?.focus();
+    campoPagina.value[0]?.select();
+    campoPagina.value[0]?.scrollIntoView({ block: 'center' });
+  });
+}
+/// From the sheet: it closes and the field opens in the item's card, which may be under
+/// another state if it has just been changed.
+function escribirDesdeFicha(i: Item) {
+  ignorarToques();
+  abiertoId.value = '';
+  if (!tarjetas.value.some((t) => t.id === i.id)) pestana.value = i.state;
+  escribir(i);
 }
 function guardarPagina(i: Item) {
   const page = Number(pagina.value.trim());
@@ -313,6 +325,7 @@ function buscar() {
       </div>
       <div v-if="conPaginas(abierto)" class="acciones">
         <button v-for="n in [10, 25]" :key="n" @click="avanzar(abierto, n)">+{{ n }} {{ unidad }}</button>
+        <button @click="escribirDesdeFicha(abierto)">Escribir {{ unidad }}</button>
       </div>
       <template v-if="movible">
         <h3>Estado</h3>
