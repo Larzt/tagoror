@@ -10,15 +10,26 @@ import type { Modo } from '../local/db';
 import { readBirthdays } from '../model/birthdays';
 import { type Collection, readCollections, readItems, statePatch } from '../model/collections';
 import { dayOf, timeLabel } from '../model/dates';
-import { createNote, deleteElement, deleteNote, type NewNote, patchElement, patchNote, putOf } from '../model/edit';
-import { readCategories, readEvents } from '../model/events';
+import { createNote, deleteElement, deleteEvent, deleteNote, type NewNote, patchElement, patchNote, putEvent, putOf } from '../model/edit';
+import {
+  type Draft as EventDraft,
+  donePatch,
+  eventIn,
+  lockOf,
+  newEvent,
+  patched,
+  writableCalendars,
+} from '../model/eventform';
+import { type PlannerEvent, readCategories, readEvents } from '../model/events';
 import { type Json, objects, str } from '../model/json';
 import {
+  absorb,
   adoptBases,
   alive,
   applyOps,
   COLLECTIONS,
   elementOf,
+  EVENTS,
   filesOf,
   keyFor,
   type Loss,
@@ -30,8 +41,10 @@ import {
   recover,
   reopen,
   settle,
+  standing,
   TRACKING,
   unseen,
+  unseenEvent,
 } from '../model/merge';
 import { readAreas, readNotes } from '../model/notes';
 import {
@@ -54,7 +67,7 @@ const RETRY_MS = 30_000;
 /// halfway through its own pass writes over it.
 const KEEP_MS = 30 * 86_400_000;
 /// Copies are made again before writing to files that were not written to before.
-const BACKUP_FOR = '4A';
+const BACKUP_FOR = '4B';
 
 function fileProblem(code: DriveErrorCode, name: string): string {
   switch (code) {
@@ -124,6 +137,7 @@ export const useDatos = defineStore('datos', () => {
   const cambiando = ref(false);
   /// The account just signed in with, when changes of the previous one would be lost.
   const otraCuenta = ref('');
+  const permitidos = ref<string[]>([]);
   let backedUp = 0;
 
   // Memory only, and out of the reactive state.
@@ -139,12 +153,13 @@ export const useDatos = defineStore('datos', () => {
   const raiz = computed(() => mundo.value[NOTES] ?? {});
   const raizSeguimiento = computed(() => mundo.value[TRACKING] ?? {});
   const raizColecciones = computed(() => mundo.value[COLLECTIONS] ?? {});
+  const raizEventos = computed(() => mundo.value[EVENTS] ?? {});
   const notas = computed(() => readNotes(raiz.value));
   const areas = computed(() => readAreas(raiz.value));
   const temporizadores = computed(() => readTimers(raiz.value));
   const cumples = computed(() => readBirthdays(root('birthdays.json')));
-  const eventos = computed(() => readEvents(root('events.json')));
-  const categorias = computed(() => readCategories(root('events.json')));
+  const eventos = computed(() => readEvents(raizEventos.value));
+  const categorias = computed(() => readCategories(raizEventos.value));
   const proyectos = computed(() => readProjects(raizSeguimiento.value));
   const sesiones = computed(() => readSessions(raizSeguimiento.value));
   const abiertas = computed(() => sesiones.value.filter(isOpen));
@@ -166,6 +181,12 @@ export const useDatos = defineStore('datos', () => {
   const seguimientoEditable = computed(() => editable.value && files.value.has(TRACKING));
   const coleccionesEditable = computed(() => editable.value && files.value.has(COLLECTIONS));
 
+  const eventosEditable = computed(() => editable.value && files.value.has(EVENTS));
+  /// The Google calendars whose events can be changed here.
+  const escribibles = computed(() =>
+    writableCalendars(eventos.value, cuenta.value, permitidos.value),
+  );
+
   /// At start: what is on the phone, and Google's script for the button.
   async function preparar() {
     try {
@@ -180,6 +201,7 @@ export const useDatos = defineStore('datos', () => {
       backedUp = meta?.backedUpFor === BACKUP_FOR ? (meta.backedUp ?? 0) : 0;
       files.value = new Map(list.map((f) => [f.name, f]));
       cuenta.value = meta?.account ?? '';
+      permitidos.value = meta?.calendars ?? [];
       leidoEn.value = meta?.readAt ?? 0;
     } catch {
       // Without local storage (private browsing) it still works while connected.
@@ -276,6 +298,7 @@ export const useDatos = defineStore('datos', () => {
       }
       files.value = next;
       modo.value = target;
+      if (otherAccount) permitidos.value = [];
       cuenta.value = account;
       problemas.value = got.problems;
       if (!got.problems.length || other) leidoEn.value = got.problems.length ? 0 : Date.now();
@@ -324,6 +347,7 @@ export const useDatos = defineStore('datos', () => {
     modo: modo.value,
     backedUp,
     backedUpFor: BACKUP_FOR,
+    calendars: [...permitidos.value],
   });
 
   /// Each file on its own: one that cannot be read does not stop the others.
@@ -357,7 +381,8 @@ export const useDatos = defineStore('datos', () => {
 
     files.value = got.files;
     const world = worldOf(got.files);
-    const done = settle(ops.value, got.batch, world, got.confirmed, Date.now());
+    const taught = absorb(ops.value, got.batch, got.learned);
+    const done = settle(taught.ops, taught.batch, world, got.confirmed, Date.now());
     const left = reopen(world, [...done.ops.values()], Date.now(), KEEP_MS).batch;
     ops.value = new Map(left.map((op) => [op.key, op]));
     await guardar(left, done.dropped, done.losses);
@@ -471,6 +496,43 @@ export const useDatos = defineStore('datos', () => {
     const now = Date.now();
     anotar(patchElement('i', raw, patch(raw, now), now, ultimo('i', id)));
   }
+  const eventoBruto = (id: string) => eventIn(raizEventos.value, id);
+  const bloqueo = (e: PlannerEvent) => lockOf(e, escribibles.value);
+  function crearEvento(d: EventDraft) {
+    if (eventosEditable.value)
+      anotar(putEvent(null, newEvent(d, crypto.randomUUID()), Date.now()));
+  }
+  /// The event, if it is still there and can be changed.
+  function cambiable(id: string): Json | undefined {
+    const e = eventos.value.find((x) => x.id === id);
+    return e && eventosEditable.value && !bloqueo(e) ? eventoBruto(id) : undefined;
+  }
+  function cambiarEvento(id: string, patch: (raw: Json) => Json, base?: Json): boolean {
+    const raw = cambiable(id);
+    if (!raw) return false;
+    const now = Date.now();
+    const next = patched(raw, patch(raw));
+    const key = keyFor('e', id);
+    const losses = base ? unseenEvent(key, base, raw, next, now) : [];
+    if (losses.length) void guardar([], [], losses);
+    // What a computer has beaten is kept apart, not carried along.
+    const last = ops.value.get(key);
+    anotar(putEvent(raw, next, now, last && standing(worldOf(files.value), last)));
+    return true;
+  }
+  const marcarTarea = (id: string, day: string, done: boolean) =>
+    cambiarEvento(id, (raw) => donePatch(raw, day, done));
+  function borrarEvento(id: string) {
+    const raw = cambiable(id);
+    const there = eventIn(root(EVENTS), id);
+    if (raw) anotar(deleteEvent(raw, there, Date.now(), ops.value.get(`e:${id}`)));
+  }
+  /// The user's word that a calendar can be written to, or not after all.
+  function permitirCalendario(id: string, si: boolean) {
+    permitidos.value = permitidos.value.filter((c) => c !== id).concat(si ? id : []);
+    void db.save([], meta(), false).catch(() => {});
+  }
+
   const cambiarEstado = (id: string, c: Collection, state: string) =>
     cambiarElemento(id, (raw, now) => statePatch(raw, c, state, now));
 
@@ -481,7 +543,9 @@ export const useDatos = defineStore('datos', () => {
   function recuperable(l: Loss): boolean {
     if (l.key.startsWith('s:')) return seguimientoEditable.value;
     if (l.key.startsWith('i:')) return coleccionesEditable.value;
-    return editable.value;
+    if (!l.key.startsWith('e:')) return editable.value;
+    const e = eventos.value.find((v) => keyFor('e', v.id) === l.key);
+    return eventosEditable.value && !(e && bloqueo(e));
   }
   function recuperar(l: Loss) {
     if (!recuperable(l)) return;
@@ -543,6 +607,7 @@ export const useDatos = defineStore('datos', () => {
     perdidas.value = [];
     modo.value = 'lectura';
     backedUp = 0;
+    permitidos.value = [];
     olvidarDejadas();
     await db.clear().catch(() => {});
     forgetUrls();
@@ -628,7 +693,8 @@ export const useDatos = defineStore('datos', () => {
     modo, cambiando, pendientes, editable, otraCuenta,
     perdidas, porPerder, resumenPorPerder, actual, recuperable, recuperar, recuperarAparte, descartar,
     preparar, conectar, leer, refrescar, despedir, olvidar, imagen,
-    seguimientoEditable, coleccionesEditable,
+    seguimientoEditable, coleccionesEditable, eventosEditable, escribibles, permitidos,
+    eventoBruto, bloqueo, crearEvento, cambiarEvento, marcarTarea, borrarEvento, permitirCalendario,
     bruta, crearNota, cambiarNota, borrarNota,
     sesionBruta, iniciarSesion, pausarSesion, reanudarSesion, detenerSesion, cerrarSesion,
     cambiarSesion, crearSesion, borrarSesion, cambiarElemento, cambiarEstado,

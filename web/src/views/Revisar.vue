@@ -7,6 +7,7 @@ import { ignorarToques } from '../ui/toques';
 const datos = useDatos();
 const nombres = () => ({
   areas: datos.areas, projects: datos.proyectos, collections: datos.colecciones,
+  categories: datos.categorias,
 });
 function motivo(l: Loss): string {
   const now = datos.actual(l);

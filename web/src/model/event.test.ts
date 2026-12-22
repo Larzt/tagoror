@@ -134,6 +134,11 @@ describe('nada de un evento se pierde en silencio', () => {
     const out = done(op, w);
     expect(out.losses).toMatchObject([{ element: { title: 'M' } }]);
     expect(done(out.arrived[0]!, w).losses).toEqual([]);
+    // Also if what stays was changed before what lost.
+    const first = edit(raw(), { description: 'M' }, 200);
+    const later = edit(after(world([raw()]), first)!, { title: 'M' }, 210, first);
+    const again = done(later, w);
+    expect([again.losses.length, done(again.arrived[0]!, w).losses.length]).toEqual([1, 0]);
   });
   it('si gana el móvil a un cambio del PC que no había visto, guarda el del PC', () => {
     const op = edit(raw(), { title: 'M' }, 200);

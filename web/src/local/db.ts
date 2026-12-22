@@ -17,6 +17,8 @@ export interface Meta {
   backedUp?: number;
   /// For which delivery they were made: writing to more files asks for new ones.
   backedUpFor?: string;
+  /// Google calendars the user has said can be written to.
+  calendars?: string[];
 }
 export interface CachedImage {
   name: string;

@@ -22,6 +22,9 @@ import {
 } from '../model/events';
 import { noteOccursOn } from '../model/notes';
 import { useDatos } from '../stores/datos';
+import AvisoSesion from '../ui/AvisoSesion.vue';
+import { dia } from '../ui/dia';
+import Estado from '../ui/Estado.vue';
 import Hoja from '../ui/Hoja.vue';
 import Icono from '../ui/Icono.vue';
 import { enlace } from '../ui/ruta';
@@ -30,8 +33,9 @@ import { ahora, hoy } from '../ui/tiempo';
 const HOUR = 54;
 const INITIALS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
 const datos = useDatos();
-const dia = ref<Day>(hoy.value);
-const abierto = ref<PlannerEvent | null>(null);
+const elegido = ref('');
+/// Looked up each time: it may change while it is open.
+const abierto = computed(() => datos.eventos.find((e) => e.id === elegido.value));
 const rejilla = ref<HTMLElement | null>(null);
 
 const semana = computed(() => {
@@ -86,6 +90,13 @@ const aviso = (e: PlannerEvent) =>
       ? 'Avisa en el ordenador al empezar'
       : `Avisa en el ordenador ${e.remindBefore} min antes`;
 
+const bloqueo = (e: PlannerEvent) => datos.bloqueo(e);
+const marcable = (e: PlannerEvent) => datos.eventosEditable && !bloqueo(e);
+const calendario = (e: PlannerEvent) =>
+  categoryOf(datos.categorias, `gcal:${e.calendar}`).name || e.calendar;
+const donde = (e: PlannerEvent) =>
+  e.googleId ? `En Google Calendar · ${calendario(e)}` : 'Solo en Tagoror por ahora';
+
 /// Leaves the first thing of the day, or now, near the top.
 function situar() {
   void nextTick(() => {
@@ -107,13 +118,23 @@ onActivated(situar);
     <header>
       <h1>{{ monthTitle(dia, hoy) }}</h1>
       <button v-if="dia !== hoy" class="hoy" @click="dia = hoy">Hoy</button>
+      <Estado breve />
       <button class="icono" aria-label="Semana anterior" @click="dia = addDays(dia, -7)">
         <Icono nombre="atras" />
       </button>
       <button class="icono" aria-label="Semana siguiente" @click="dia = addDays(dia, 7)">
         <Icono nombre="adelante" />
       </button>
+      <a
+        v-if="datos.eventosEditable"
+        class="icono"
+        aria-label="Nuevo evento o tarea"
+        :href="enlace('planner', 'nuevo', dia)"
+      >
+        <Icono nombre="anadir" />
+      </a>
     </header>
+    <div class="sesion"><AvisoSesion /></div>
     <div class="semana">
       <button
         v-for="d in semana"
@@ -132,19 +153,30 @@ onActivated(situar);
         <Icono nombre="tarta" :lado="20" class="rojo" />
         <span>{{ b.name }} {{ ageOn(b, dia) ? `cumple ${ageOn(b, dia)}` : 'cumple años' }}</span>
       </div>
-      <button v-for="e in enteros" :key="e.id" class="fila" @click="abierto = e">
+      <button v-for="e in enteros" :key="e.id" class="fila" @click="elegido = e.id">
         <i class="punto" :style="{ background: color(e) }"></i>
         <span>{{ e.title }}</span><small>todo el día</small>
       </button>
-      <button v-for="e in tareas" :key="e.id" class="fila" @click="abierto = e">
-        <Icono
-          :nombre="e.doneOn.includes(dia) ? 'hecha' : 'casilla'"
-          :lado="20"
-          :style="{ color: color(e) }"
-        />
-        <span :class="{ hecho: e.doneOn.includes(dia) }">{{ e.title }}</span>
-        <small>{{ e.allDay ? '' : clockLabel(e.start) }}</small>
-      </button>
+      <div v-for="e in tareas" :key="e.id" class="fila tarea">
+        <button
+          class="casilla"
+          role="checkbox"
+          :aria-checked="e.doneOn.includes(dia)"
+          :aria-label="`Hecha: ${e.title}`"
+          :disabled="!marcable(e)"
+          @click="datos.marcarTarea(e.id, dia, !e.doneOn.includes(dia))"
+        >
+          <Icono
+            :nombre="e.doneOn.includes(dia) ? 'hecha' : 'casilla'"
+            :lado="20"
+            :style="{ color: color(e) }"
+          />
+        </button>
+        <button class="fila" @click="elegido = e.id">
+          <span :class="{ hecho: e.doneOn.includes(dia) }">{{ e.title }}</span>
+          <small>{{ e.allDay ? '' : clockLabel(e.start) }}</small>
+        </button>
+      </div>
       <a v-for="n in recordatorios" :key="n.id" class="fila" :href="enlace('notas', n.id)">
         <Icono nombre="campana" :lado="20" class="ambar" />
         <span>{{ n.titulo }}</span><small>{{ n.hora }}</small>
@@ -167,7 +199,7 @@ onActivated(situar);
               width: `calc(${100 / b.columns}% - ${b.columns > 1 ? 3 : 0}px)`,
             }"
             :class="{ corto: b.event.end - b.event.start < 50 }"
-            @click="abierto = b.event"
+            @click="elegido = b.event.id"
           >
             <strong>{{ b.event.title }}</strong>
             <small>{{ rango(b.event) }}</small>
@@ -182,11 +214,15 @@ onActivated(situar);
         ></div>
       </div>
     </main>
-    <Hoja v-if="abierto" :titulo="abierto.title" @cerrar="abierto = null">
+    <Hoja v-if="abierto" :titulo="abierto.title" @cerrar="elegido = ''">
       <div class="detalle">
         <p>{{ relativeDay(dia, hoy) }}, {{ shortDate(dia, hoy) }} · {{ rango(abierto) }}</p>
         <p v-if="abierto.allDay && abierto.endDate > abierto.date">
           Del {{ shortDate(abierto.date, hoy) }} al {{ shortDate(abierto.endDate, hoy) }}
+        </p>
+        <p v-else-if="abierto.endDate > abierto.date">
+          Termina el {{ shortDate(abierto.endDate, hoy) }} a las
+          {{ datos.eventoBruto(abierto.id)?.end }}
         </p>
         <p v-if="repeatName(abierto)">
           {{ repeatName(abierto)
@@ -198,6 +234,32 @@ onActivated(situar);
         </p>
         <p v-if="aviso(abierto)">{{ aviso(abierto) }}</p>
         <p v-if="abierto.description" class="texto">{{ abierto.description }}</p>
+        <p class="origen">{{ donde(abierto) }}</p>
+        <template v-if="datos.eventosEditable">
+          <p v-if="bloqueo(abierto) === 'suelta'" class="origen">
+            Es un día suelto de una serie de Google. Se cambia en Google Calendar o en el ordenador.
+          </p>
+          <template v-else-if="bloqueo(abierto)">
+            <p class="origen">
+              Solo lectura: no consta que puedas escribir en «{{ calendario(abierto) }}».
+            </p>
+            <button class="secundario" @click="datos.permitirCalendario(abierto.calendar, true)">
+              Sí puedo escribir en él
+            </button>
+          </template>
+          <template v-else>
+            <a class="secundario" :href="enlace('planner', abierto.id)" @click="elegido = ''">
+              Editar
+            </a>
+            <button
+              v-if="datos.permitidos.includes(abierto.calendar)"
+              class="secundario"
+              @click="datos.permitirCalendario(abierto.calendar, false)"
+            >
+              Volver a solo lectura
+            </button>
+          </template>
+        </template>
       </div>
     </Hoja>
   </div>
@@ -289,6 +351,21 @@ onActivated(situar);
 .fila small {
   font: 400 12px var(--mono);
   color: var(--soft);
+}
+.tarea .casilla {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  margin: 0 -12px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.sesion:not(:empty) {
+  flex: none;
+  padding: 0 16px;
 }
 .hecho {
   color: var(--muted);
@@ -386,6 +463,17 @@ main {
   font-size: 16px;
   line-height: 24px;
   color: var(--body);
+}
+.detalle .origen {
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--soft);
+}
+.detalle .secundario {
+  display: grid;
+  place-items: center;
+  color: var(--fg);
+  margin-top: 10px;
 }
 .detalle .texto {
   margin-top: 14px;
