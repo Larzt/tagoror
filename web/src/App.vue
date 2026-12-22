@@ -3,12 +3,13 @@ import { computed, onMounted, ref } from 'vue';
 import { clock, duration, isPaused } from './model/tracking';
 import { useDatos } from './stores/datos';
 import Icono, { type NombreIcono } from './ui/Icono.vue';
-import { detalle, enlace, seccion } from './ui/ruta';
+import { detalle, enlace, seccion, subdetalle } from './ui/ruta';
 import { ahora } from './ui/tiempo';
 import Colecciones from './views/Colecciones.vue';
 import Inicio from './views/Inicio.vue';
 import Mas from './views/Mas.vue';
 import Nota from './views/Nota.vue';
+import Nueva from './views/Nueva.vue';
 import Notas from './views/Notas.vue';
 import Planner from './views/Planner.vue';
 import Seguimiento from './views/Seguimiento.vue';
@@ -25,7 +26,12 @@ const VIEWS: Record<string, object> = { planner: Planner, seguimiento: Seguimien
 const datos = useDatos();
 const hayVersion = ref(false);
 const actual = computed(() => (TABS.some((t) => t.id === seccion.value) ? seccion.value : 'notas'));
-const nota = computed(() => (actual.value === 'notas' ? detalle.value : ''));
+const creando = computed(
+  () => actual.value === 'notas' && detalle.value === 'nueva' && datos.editable,
+);
+const nota = computed(() =>
+  actual.value === 'notas' && detalle.value !== 'nueva' ? detalle.value : '',
+);
 const enMarcha = computed(() => datos.abiertas[0]);
 /// Hours and minutes: the tab has no room for the seconds.
 const reloj = computed(() =>
@@ -62,9 +68,10 @@ const recargar = () => location.reload();
       Hay una versión nueva. Toca para actualizar.
     </button>
     <div class="contenido">
+      <Nueva v-if="creando" :area="subdetalle" />
       <Nota v-if="nota" :id="nota" :key="nota" />
       <KeepAlive>
-        <Notas v-if="actual === 'notas' && !nota" />
+        <Notas v-if="actual === 'notas' && !nota && !creando" />
       </KeepAlive>
       <!-- With v-if alone every section gets the same key, and KeepAlive reuses the first. -->
       <KeepAlive>
@@ -72,7 +79,7 @@ const recargar = () => location.reload();
       </KeepAlive>
       <Mas v-if="actual === 'mas'" :pagina="detalle" />
     </div>
-    <nav v-if="!nota" aria-label="Principal">
+    <nav v-if="!nota && !creando" aria-label="Principal">
       <a
         v-for="t in TABS"
         :key="t.id"

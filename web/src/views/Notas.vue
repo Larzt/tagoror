@@ -9,14 +9,12 @@ import AvisoSesion from '../ui/AvisoSesion.vue';
 import { recordarDesplazamiento } from '../ui/desplazamiento';
 import Estado from '../ui/Estado.vue';
 import Icono from '../ui/Icono.vue';
-import { enlace } from '../ui/ruta';
+import { enlace, ir } from '../ui/ruta';
 import { hoy } from '../ui/tiempo';
-import Nueva from './Nueva.vue';
 
 const MAX_ITEMS = 6;
 const datos = useDatos();
 const elegida = ref('');
-const creando = ref(false);
 const buscando = ref(false);
 const busqueda = ref('');
 const campo = ref<HTMLInputElement | null>(null);
@@ -142,10 +140,14 @@ const titulo = (n: Note) => n.title || (n.type === 'voice' ? 'Nota de voz' : 'Si
         {{ busqueda.trim() ? 'Ninguna nota coincide.' : 'No hay notas en esta área.' }}
       </p>
     </main>
-    <button v-if="datos.editable" class="nueva" aria-label="Nueva nota" @click="creando = true">
+    <button
+      v-if="datos.editable"
+      class="nueva"
+      aria-label="Nueva nota"
+      @click="ir(enlace('notas', 'nueva', area))"
+    >
       <Icono nombre="anadir" :lado="28" />
     </button>
-    <Nueva v-if="creando" :area="area" @cerrar="creando = false" />
   </div>
 </template>
 
