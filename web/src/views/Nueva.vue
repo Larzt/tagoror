@@ -4,20 +4,21 @@ import { composer, isReady } from '../model/composer';
 import { addDays, dayOf, timeLabel } from '../model/dates';
 import { fromLocalTime, localTime, type NewNote } from '../model/edit';
 import { useDatos } from '../stores/datos';
-import Icono, { type NombreIcono } from '../ui/Icono.vue';
 import { enlace, ir } from '../ui/ruta';
 
 const props = defineProps<{ area: string }>();
-const TYPES: { id: NewNote['type']; nombre: string; rotulo: string; icono: NombreIcono; pista: string }[] = [
-  { id: 'text', nombre: 'Texto', rotulo: 'NOTA DE TEXTO', icono: 'texto', pista: 'Apúntalo antes de que se te olvide' },
-  { id: 'check', nombre: 'Lista', rotulo: 'LISTA', icono: 'hecha', pista: 'Título, y debajo un elemento por línea' },
-  { id: 'reminder', nombre: 'Aviso', rotulo: 'RECORDATORIO', icono: 'reloj', pista: '¿Qué hay que recordar?' },
-  { id: 'markdown', nombre: 'Markdown', rotulo: 'MARKDOWN', icono: 'markdown', pista: 'Título, y debajo el texto' },
+const TYPES: { id: NewNote['type']; nombre: string; pista: string }[] = [
+  { id: 'text', nombre: 'Texto', pista: 'Escribe aquí' },
+  { id: 'check', nombre: 'Lista', pista: 'Un elemento por línea' },
+  { id: 'reminder', nombre: 'Aviso', pista: 'Detalles, si hacen falta' },
+  { id: 'markdown', nombre: 'Markdown', pista: 'Escribe aquí en Markdown' },
 ];
 const datos = useDatos();
-const campo = ref<HTMLTextAreaElement | null>(null);
+const campo = ref<HTMLInputElement | null>(null);
+const contenido = ref<HTMLTextAreaElement | null>(null);
 const tipo = ref(TYPES[0]!);
-const texto = ref('');
+const titulo = ref('');
+const cuerpo = ref('');
 const area = ref(datos.areas.find((a) => a.id === props.area)?.id ?? datos.areas[0]!.id);
 const cuando = ref('');
 const otra = ref(false);
@@ -31,7 +32,8 @@ const atajos = [
 ].filter((a) => a.valor > `${today}T${timeLabel(opened)}`);
 const nota = computed<NewNote>(() => ({
   type: tipo.value.id,
-  text: texto.value,
+  // Without a title, the first line of the text is the title.
+  text: `${titulo.value}\n${cuerpo.value}`,
   area: area.value,
   dueAt: fromLocalTime(cuando.value),
 }));
@@ -47,12 +49,25 @@ function cancelar() {
 }
 /// A plain page, not a <dialog>: iOS moves a dialog when the keyboard opens and
 /// draws the cursor where the field used to be.
-onMounted(() => campo.value?.focus());
-onBeforeUnmount(() => redaccion.leave(nota.value));
+onMounted(() => {
+  campo.value?.focus();
+  visualViewport?.addEventListener('resize', medir);
+});
+/// The page ends where the keyboard starts, so a long text scrolls inside its field
+/// and never goes under it. Only the bottom moves: the fields stay where they are.
+const alto = ref('');
+function medir() {
+  const v = visualViewport!;
+  alto.value = innerHeight - v.height > 100 && v.offsetTop < 1 ? `${v.height}px` : '';
+}
+onBeforeUnmount(() => {
+  visualViewport?.removeEventListener('resize', medir);
+  redaccion.leave(nota.value);
+});
 </script>
 
 <template>
-  <form class="vista" @submit.prevent="guardar">
+  <form class="vista" :class="{ teclado: alto }" :style="{ height: alto }" @submit.prevent="guardar">
     <header>
       <button type="button" class="cancelar" @click="cancelar">Cancelar</button>
       <select v-if="datos.areas.length > 1" v-model="area" aria-label="Área">
@@ -60,9 +75,28 @@ onBeforeUnmount(() => redaccion.leave(nota.value));
       </select>
       <button class="guardar" :disabled="!listo">Guardar</button>
     </header>
+    <div class="pestanas" role="group" aria-label="Tipo de nota">
+      <button
+        v-for="t in TYPES"
+        :key="t.id"
+        type="button"
+        :aria-pressed="t.id === tipo.id"
+        @click="tipo = t"
+      >
+        {{ t.nombre }}
+      </button>
+    </div>
     <main>
-      <label for="nueva" class="rotulo">{{ tipo.rotulo }}</label>
-      <textarea id="nueva" ref="campo" v-model="texto" rows="4" :placeholder="tipo.pista"></textarea>
+      <input
+        id="nueva"
+        ref="campo"
+        v-model="titulo"
+        aria-label="Título"
+        placeholder="Título"
+        autocomplete="off"
+        enterkeyhint="next"
+        @keydown.enter.prevent="contenido?.focus()"
+      />
       <div v-if="tipo.id === 'reminder'" class="fechas">
         <button
           v-for="a in atajos"
@@ -76,17 +110,14 @@ onBeforeUnmount(() => redaccion.leave(nota.value));
         <button type="button" :aria-pressed="otra" @click="otra = true">Otra…</button>
         <input v-if="otra" v-model="cuando" type="datetime-local" aria-label="Fecha y hora" />
       </div>
-      <div class="tipos">
-        <button
-          v-for="t in TYPES"
-          :key="t.id"
-          type="button"
-          :aria-pressed="t.id === tipo.id"
-          @click="tipo = t"
-        >
-          <Icono :nombre="t.icono" :lado="22" />{{ t.nombre }}
-        </button>
-      </div>
+      <textarea
+        id="cuerpo"
+        ref="contenido"
+        v-model="cuerpo"
+        aria-label="Contenido"
+        :placeholder="tipo.pista"
+        :class="{ mono: tipo.id === 'markdown' }"
+      ></textarea>
     </main>
   </form>
 </template>
@@ -125,16 +156,37 @@ header select {
 option {
   color: #000;
 }
-textarea {
-  display: block;
+main {
+  padding: 4px 20px calc(env(safe-area-inset-bottom) + 12px) !important;
+}
+.teclado main {
+  padding-bottom: 8px !important;
+}
+#nueva,
+#cuerpo {
   width: 100%;
-  padding: 0 4px;
+  padding: 0;
   border: 0;
+  border-radius: 0;
   outline: 0;
-  resize: none;
   background: none;
   color: var(--fg);
-  font: 400 19px/27px 'IBM Plex Sans', sans-serif;
+}
+#nueva {
+  min-height: 44px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hair);
+  font-size: 20px;
+  font-weight: 600;
+}
+#cuerpo {
+  flex: 1 0 96px;
+  resize: none;
+  font: 400 17px/25px 'IBM Plex Sans', sans-serif;
+}
+#cuerpo.mono {
+  font-family: var(--mono);
+  font-size: 16px;
 }
 .fechas {
   display: flex;
@@ -157,29 +209,5 @@ textarea {
   border-color: rgba(242, 183, 87, 0.5);
   background: rgba(242, 183, 87, 0.13);
   color: var(--amber);
-}
-.tipos {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 7px;
-}
-.tipos button {
-  height: 62px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-  background: none;
-  color: var(--text);
-  font-size: 12px;
-}
-.tipos button[aria-pressed='true'] {
-  border-color: rgba(124, 156, 255, 0.55);
-  background: rgba(124, 156, 255, 0.18);
-  color: #a3b9ff;
 }
 </style>

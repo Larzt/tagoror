@@ -105,6 +105,12 @@ strong {
   gap: 2px;
   padding: calc(env(safe-area-inset-top) + 8px) 10px 4px 20px;
 }
+/* Installed, iOS blurs a strip below the status bar too. */
+@media (display-mode: standalone) {
+  .vista > header {
+    padding-top: calc(env(safe-area-inset-top) + 22px);
+  }
+}
 .vista > header > h1 {
   flex: 1;
   min-width: 0;
