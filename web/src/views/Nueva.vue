@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { composer, isReady } from '../model/composer';
 import { addDays, dayOf, timeLabel } from '../model/dates';
 import { fromLocalTime, localTime, type NewNote } from '../model/edit';
 import { useDatos } from '../stores/datos';
@@ -28,36 +29,26 @@ const atajos = [
   { nombre: 'Hoy 18:00', valor: `${today}T18:00` },
   { nombre: 'Mañana 9:00', valor: `${addDays(today, 1)}T09:00` },
 ].filter((a) => a.valor > `${today}T${timeLabel(opened)}`);
-const listo = computed(
-  () => !!texto.value.trim() && (tipo.value.id !== 'reminder' || fromLocalTime(cuando.value) > 0),
-);
+const nota = computed<NewNote>(() => ({
+  type: tipo.value.id,
+  text: texto.value,
+  area: area.value,
+  dueAt: fromLocalTime(cuando.value),
+}));
+const listo = computed(() => isReady(nota.value));
 
-let done = false;
-function crear(type: NewNote['type']) {
-  done = true;
-  datos.crearNota({
-    type,
-    text: texto.value,
-    area: area.value,
-    dueAt: fromLocalTime(cuando.value),
-  });
-}
+const redaccion = composer(datos.crearNota);
 function guardar() {
-  if (!listo.value) return;
-  crear(tipo.value.id);
-  ir(enlace('notas'));
+  if (redaccion.save(nota.value)) ir(enlace('notas'));
 }
 function cancelar() {
-  done = true;
+  redaccion.cancel();
   ir(enlace('notas'));
 }
 /// A plain page, not a <dialog>: iOS moves a dialog when the keyboard opens and
 /// draws the cursor where the field used to be.
 onMounted(() => campo.value?.focus());
-/// Going back is not «Cancelar»: what was typed stays, without a date if it had none.
-onBeforeUnmount(() => {
-  if (!done && texto.value.trim()) crear(listo.value ? tipo.value.id : 'text');
-});
+onBeforeUnmount(() => redaccion.leave(nota.value));
 </script>
 
 <template>
