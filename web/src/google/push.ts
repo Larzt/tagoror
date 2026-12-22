@@ -1,4 +1,4 @@
-import { aboutToWrite, applyOps, filesOf, isMarked, type Loss, NOTES, type Op, type Put, replaced, sameContent, type World } from '../model/merge';
+import { aboutToWrite, applyOps, filesOf, isMarked, learn, type Loss, NOTES, type Op, type Put, replaced, sameContent, type World } from '../model/merge';
 import { type Drive, DriveError, type DriveFile, ROOT_FOLDER } from './drive';
 import { type Cached, FILES, readFile } from './pull';
 
@@ -18,6 +18,8 @@ export interface Pushed {
   failed: DriveError[];
   /// The changes, as noteWritten() leaves them.
   batch: Op[];
+  /// The changes to events with what was learned on the way: see learn().
+  learned: Map<string, Op>;
 }
 /// What the phone has to keep, as it happens: the app may be closed at any moment.
 export interface Keep {
@@ -48,7 +50,7 @@ export async function pushChanges(
   beforeWriting: () => Promise<void>,
   keep: Keep = {},
 ): Promise<Pushed> {
-  const out: Pushed = { files: new Map(read), confirmed: new Set(), failed: [], batch };
+  const out: Pushed = { files: new Map(read), confirmed: new Set(), failed: [], batch, learned: new Map() };
   const usable = (name: string) => files.has(name) && read.has(name);
   let ops = batch.filter((op) => filesOf(op).every(usable));
   let copied = false;
@@ -65,8 +67,12 @@ export async function pushChanges(
 
   for (const name of new Set([NOTES, ...ops.flatMap(filesOf)])) {
     if (!usable(name)) continue;
-    const mine = () =>
-      name === NOTES ? ops : ops.filter((op) => op.kind === 'put' || isMarked(worldOf(out.files), op));
+    const mine = () => {
+      const world = worldOf(out.files);
+      ops = learn(ops, world);
+      for (const op of ops) out.learned.set(op.key, op);
+      return name === NOTES ? ops : ops.filter((op) => op.kind === 'put' || isMarked(world, op));
+    };
     try {
       if (await pushFile(drive, files.get(name)!, out.files, mine, prepare, keep.replaced ?? (() => {}))) out.confirmed.add(name);
     } catch (e) {

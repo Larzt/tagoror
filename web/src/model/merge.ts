@@ -9,6 +9,21 @@ import {
   whole,
   type Written,
 } from './conflict';
+import {
+  autoOf,
+  type Changes,
+  collides,
+  forced,
+  isKnown,
+  type Known,
+  markSent,
+  overlay,
+  RESTORE_MS,
+  unawares,
+  wearing,
+  without,
+} from './eventmerge';
+import { deleteEvent, putEvent } from './edit';
 import { isObject, type Json, num, str } from './json';
 
 export { type Loss, sameContent };
@@ -23,7 +38,8 @@ export { type Loss, sameContent };
 ///
 /// The winner is the desktop's: the greater `updated`; a deletion beats an edit of
 /// the same instant or before, and loses to a later one. Except that what the desktop
-/// stamps on its own does not beat anybody's change: see conflict.ts.
+/// stamps on its own does not beat anybody's change: see conflict.ts, and eventmerge.ts
+/// for the events.
 ///
 /// Every deletion, of whatever file, leaves its mark in notes.json. So the files are
 /// looked at together: deleting a session changes two of them.
@@ -34,6 +50,7 @@ export type World = Readonly<Record<string, Json>>;
 export const NOTES = 'notes.json';
 export const TRACKING = 'tracking.json';
 export const COLLECTIONS = 'collections.json';
+export const EVENTS = 'events.json';
 
 /// What can be changed here, by its prefix in Store::keyOf(), with every field this
 /// version knows of it (its toJson()).
@@ -68,11 +85,13 @@ const KINDS: Record<string, Kind> = {
       'isbn', 'synopsis', 'note', 'extra', 'updated',
     ]),
   },
+  // Only what was touched is written over: see eventmerge.ts.
+  e: { file: EVENTS, list: 'events', known: new Set() },
 };
 export const KNOWN: Record<string, ReadonlySet<string>> = Object.fromEntries(
   Object.entries(KINDS).map(([prefix, { known }]) => [prefix, known]),
 );
-export type Prefix = 'n' | 's' | 'i';
+export type Prefix = 'n' | 's' | 'i' | 'e';
 const kindOf = (key: string): Kind | undefined => KINDS[key.slice(0, key.indexOf(':'))];
 
 export interface Put {
@@ -86,6 +105,19 @@ export interface Put {
   /// What it was made on, and what it was uploaded as: see conflict.ts.
   bases?: Base[];
   written?: Written;
+  /// Only for events: what was touched, the stamp of the version it was made on, and what
+  /// the desktop had written on its own when it arrived.
+  changes?: Changes;
+  seen?: number;
+  auto?: string;
+  /// Only for events: the newest version seen from a computer, and the stamps of those
+  /// written here, which have the link with Google of whatever they were written over.
+  ///
+  /// A computer uploads the link a while after making it, or halfway through a pass
+  /// writes an older version over it. A change laid on a version without the link, and
+  /// stamped as the newest, would take it away everywhere, and make a second event.
+  newest?: Json;
+  stamps?: number[];
 }
 export interface Del {
   key: string;
@@ -93,6 +125,8 @@ export interface Del {
   updated: number;
   sent: number;
   bases?: Base[];
+  /// Only for events: what it said when it was deleted.
+  known?: Known;
 }
 export type Op = Put | Del;
 
@@ -124,19 +158,117 @@ export const isMarked = (world: World, op: Del): boolean =>
   (tombstone(tombstones(world), op.key) ?? 0) >=
   Math.max(op.updated, updatedOf(elementOf(world, op.key)));
 
-const elementOf = (world: World, key: string): Json | undefined => {
+/// What there is under that key.
+export const elementOf = (world: World, key: string): Json | undefined => {
   const kind = kindOf(key);
   const root = kind && world[kind.file];
   const found = root && listOf(root, kind.list).find((v) => idOf(v) === idIn(key));
   return isObject(found) ? found : undefined;
 };
+const isEvent = (key: string) => key.startsWith('e:');
 const fate = (op: Op, there: Json | undefined, tomb: number | undefined): Fate =>
-  fateOf(
-    { ...op, element: op.kind === 'put' ? op.element : null },
-    there,
-    tomb,
-    kindOf(op.key)!.known,
-  );
+  isEvent(op.key)
+    ? eventFate(op, there, tomb)
+    : fateOf(
+        { ...op, element: op.kind === 'put' ? op.element : null },
+        there,
+        tomb,
+        kindOf(op.key)!.known,
+      );
+
+/// @name Events
+/// @{
+
+/// What the changes to an event go over, and the stamp of the result.
+function baseOf(op: Put, there: Json): Json {
+  const own = op.stamps?.includes(updatedOf(there));
+  return op.newest && (own || updatedOf(op.newest) > updatedOf(there)) ? op.newest : there;
+}
+const stampOver = (op: Put, there: Json): number =>
+  Math.max(op.updated, updatedOf(baseOf(op, there)) + 1, updatedOf(there) + 1);
+/// The changes to events with what is learned from the versions in Drive.
+export const learn = (ops: Op[], world: World): Op[] =>
+  ops.map((op) => {
+    if (op.kind !== 'put' || !op.changes) return op;
+    const there = elementOf(world, op.key);
+    if (!there) return op;
+    const known = baseOf(op, there) === op.newest || op.stamps?.includes(updatedOf(there));
+    const next = known ? op : { ...op, newest: there };
+    const stamp = stampOver(next, there);
+    if (next.stamps?.includes(stamp)) return next;
+    return { ...next, stamps: [...(next.stamps ?? []), stamp] };
+  });
+/// What was learned while uploading, for the changes here and also for the ones made
+/// again meanwhile.
+export function absorb(
+  ops: ReadonlyMap<string, Op>,
+  batch: Op[],
+  learned: ReadonlyMap<string, Op>,
+): { ops: Map<string, Op>; batch: Op[] } {
+  const next = new Map(ops);
+  const out = batch.map((op) => {
+    const now = next.get(op.key);
+    const more = learned.get(op.key);
+    if (!now || now.kind !== 'put' || more?.kind !== 'put' || !more.changes) return op;
+    const taught = {
+      ...now,
+      newest: more.newest,
+      stamps: [...new Set([...(now.stamps ?? []), ...(more.stamps ?? [])])],
+    };
+    next.set(op.key, taught);
+    return now === op ? taught : op;
+  });
+  return { ops: next, batch: out };
+}
+/// One deleted elsewhere before being changed here. It may be gone from Google too, and
+/// without the fingerprint the computer looks, and creates it again if so.
+function revived(op: Put): Json {
+  const last = op.newest ? overlay(op.newest, op.changes ?? {}).element : op.element;
+  return last.gcalId ? { ...last, gcalHash: '' } : last;
+}
+
+function eventFate(op: Op, there: Json | undefined, tomb = -1): Fate {
+  const { updated } = op;
+  const stamp = updatedOf(there);
+  if (op.kind === 'del') {
+    if (!there)
+      return tomb >= updated ? { kind: 'here' } : { kind: 'write', element: null, updated };
+    const news = !isKnown(op.known ?? {}, there);
+    if (stamp > updated && (news || (op.sent > 0 && stamp > op.sent + RESTORE_MS)))
+      return { kind: 'lost', quiet: false };
+    return { kind: 'write', element: null, updated: Math.max(updated, stamp), ...(news && { over: there }) };
+  }
+  const changes = op.changes ?? {};
+  if (tomb >= Math.max(updated, stamp)) {
+    const made = Object.values(changes).every((c) => !c.from.length);
+    return { kind: 'lost', quiet: made || (op.sent > 0 && tomb > op.sent + RESTORE_MS) };
+  }
+  if (!there) return { kind: 'write', element: revived(op), updated };
+  const base = baseOf(op, there);
+  const { element, lost, over } = overlay(base, changes, op.seen);
+  if (lost.length && lost.length === Object.keys(changes).length)
+    return { kind: 'lost', quiet: !unawares(base, changes, lost, op.auto).length };
+  if (tomb < stamp && sameContent({ ...element, updated: 0 }, { ...there, updated: 0 }))
+    return { kind: 'here' };
+  return { kind: 'write', element, updated: stampOver(op, there), ...(over && { over: base }) };
+}
+/// Of a change to an event, the parts a computer has beaten.
+function beaten(op: Op, there: Json | undefined): string[] {
+  if (op.kind === 'del' || !op.changes || !there) return [];
+  return overlay(baseOf(op, there), op.changes).lost;
+}
+/// The change without them, once they are kept.
+export function standing(world: World, op: Op): Op {
+  const lost = beaten(op, elementOf(world, op.key));
+  return lost.length && op.kind === 'put' ? { ...op, changes: without(op.changes!, lost) } : op;
+}
+/// What a form opened on `base` replaces in an event, as unseen().
+export const unseenEvent = (key: string, base: Json, now: Json, next: Json, at: number): Loss[] =>
+  collides(base, now, next)
+    ? [{ id: `${key} ${updatedOf(now)}`, key, at, kind: 'theirs', element: now, winner: next }]
+    : [];
+/// @}
+
 const fateIn = (world: World, op: Op): Fate =>
   fate(op, elementOf(world, op.key), tombstone(tombstones(world), op.key));
 
@@ -205,7 +337,7 @@ export function applyOps(world: World, ops: Iterable<Op>): World {
 /// that say something new.
 export const aboutToWrite = (world: World, ops: Op[], file: string): Put[] =>
   ops.flatMap((op) => {
-    if (op.kind !== 'put' || kindOf(op.key)?.file !== file) return [];
+    if (op.kind !== 'put' || isEvent(op.key) || kindOf(op.key)?.file !== file) return [];
     const to = fateIn(world, op);
     if (to.kind !== 'write' || !to.element || to.updated === op.written?.updated) return [];
     return [{ ...op, written: { element: to.element, updated: to.updated } }];
@@ -252,7 +384,7 @@ export function reopen(
 ): { batch: Op[]; expired: Op[] } {
   const old = (op: Op) => op.sent > 0 && now - op.sent > keepMs;
   return {
-    batch: ops
+    batch: learn(ops, world)
       .filter((op) => !old(op))
       .map((op) => (op.sent && applyOps(world, [op]) !== world ? { ...op, sent: 0 } : op)),
     expired: ops.filter(old),
@@ -282,7 +414,9 @@ export function settle(
       dropped.push(op);
       losses.push(...lossesOf(world, op, now));
     } else if (to.kind === 'here') {
-      arrived.push(op.sent ? op : arrive(op, now));
+      losses.push(...lossesOf(world, op, now));
+      const left = standing(world, op);
+      arrived.push(left.sent ? left : arrive(left, now, elementOf(world, op.key)));
     }
   }
   const next = new Map(ops);
@@ -290,9 +424,10 @@ export function settle(
   for (const op of arrived) next.set(op.key, op);
   return { ops: next, arrived, dropped, losses };
 }
-const arrive = (op: Op, now: number): Op => ({
+const arrive = (op: Op, now: number, there: Json | undefined): Op => ({
   ...op,
   sent: now,
+  ...(op.kind === 'put' && op.changes && { changes: markSent(op.changes, now), auto: autoOf(there ?? {}) }),
   ...(op.bases && { bases: op.bases.map((b) => (b.until ? b : { ...b, until: now })) }),
 });
 
@@ -300,8 +435,15 @@ const arrive = (op: Op, now: number): Op => ({
 /// what Drive has, takes its place before the upload ends.
 export function lossesOf(world: World, op: Op, now: number): Loss[] {
   const to = kindOf(op.key) ? fateIn(world, op) : undefined;
-  if (to?.kind !== 'lost' || to.quiet) return [];
   const winner = elementOf(world, op.key) ?? null;
+  const parts = beaten(op, winner ?? undefined);
+  if (op.kind === 'put' && winner && parts.length) {
+    const lost = unawares(baseOf(op, winner), op.changes!, parts, op.auto);
+    if (!lost.length) return [];
+    const element = forced(winner, op.changes!, lost);
+    return [{ id: `${op.key} ${op.updated} ${lost.join()}`, key: op.key, at: now, kind: 'mine', element, winner }];
+  }
+  if (to?.kind !== 'lost' || to.quiet) return [];
   return [{
     id: `${op.key} ${op.updated}`,
     key: op.key,
@@ -341,6 +483,7 @@ export function recover(loss: Loss, world: World, now: number, last?: Op): Op | 
   const there = elementOf(world, loss.key);
   const { file, known } = kindOf(loss.key)!;
   if (!world[file]) return null;
+  if (isEvent(loss.key)) return recoverEvent(loss, there, world, now, last);
   const mark = tombstone(tombstones(world), loss.key) ?? 0;
   const updated = Math.max(now, updatedOf(there) + 1, mark + 1);
   const common = { key: loss.key, updated, sent: 0, bases: there ? basesFor(there, last) : [] };
@@ -350,6 +493,14 @@ export function recover(loss: Loss, world: World, now: number, last?: Op): Op | 
   // Its date may be another one: it rings if it is still to come.
   if (there && changed(loss.element, there, known).includes('dueAtMs')) element.fired = false;
   return { ...common, kind: 'put', element };
+}
+function recoverEvent(loss: Loss, there: Json | undefined, world: World, now: number, last?: Op): Op | null {
+  if (!loss.element) return there ? deleteEvent(there, there, now, last) : null;
+  if (there) return putEvent(there, wearing(there, loss.element), now, last);
+  const after = Math.max(now, (tombstone(tombstones(world), loss.key) ?? 0) + 1);
+  // It may be gone from Google too: see revived().
+  const { gcalId } = loss.element;
+  return putEvent(null, { ...loss.element, ...(gcalId ? { gcalHash: '' } : {}) }, after);
 }
 /// What a form opened on `base` is about to replace without its user having seen it:
 /// `now` was changed meanwhile, in the same fields.

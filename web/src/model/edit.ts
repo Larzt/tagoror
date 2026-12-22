@@ -1,6 +1,7 @@
 import { dateOf, dayOf, timeLabel } from './dates';
 import { type Json, num, objects, str } from './json';
 import { basesFor } from './conflict';
+import { changesBetween, knownOf } from './eventmerge';
 import { type Del, keyFor, type Op, type Prefix, type Put, sameContent } from './merge';
 import type { NoteType } from './notes';
 
@@ -46,6 +47,26 @@ export const deleteElement = (prefix: Prefix, old: Json, now: number, last?: Op)
   updated: Math.max(now, num(old.updated)),
   sent: 0,
   bases: basesFor(old, last),
+});
+/// An event, new (`old` null) or changed. `last` is the change made here before this one,
+/// if there is: what it touched goes along.
+export function putEvent(old: Json | null, next: Json, now: number, last?: Op): Put | null {
+  if (old && sameContent(old, next)) return null;
+  const updated = old ? stamp(old, now) : now;
+  const before = last?.kind === 'put' ? last : undefined;
+  return {
+    ...putOf('e', { ...next, updated }),
+    changes: changesBetween(old, next, updated, before?.changes),
+    seen: num(old?.updated),
+    newest: before?.newest,
+    auto: before?.auto,
+    stamps: [...(before?.stamps ?? []), updated],
+  };
+}
+/// `there` is the version in Drive, if any, and `last` as in putEvent().
+export const deleteEvent = (old: Json, there: Json | undefined, now: number, last?: Op): Del => ({
+  ...deleteElement('e', old, now),
+  known: knownOf(there ? [old, there] : [old], last?.kind === 'put' ? last.changes : undefined),
 });
 export const patchNote = (note: Json, patch: Json, now: number, last?: Op) =>
   patchElement('n', note, patch, now, last);

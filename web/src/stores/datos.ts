@@ -18,6 +18,7 @@ import {
   alive,
   applyOps,
   COLLECTIONS,
+  elementOf,
   filesOf,
   keyFor,
   type Loss,
@@ -475,15 +476,13 @@ export const useDatos = defineStore('datos', () => {
 
   /// @name What lost against another device.
   /// @{
-  const LISTS = { n: raiz, s: raizSeguimiento, i: raizColecciones };
-  const FIELDS = { n: 'notes', s: 'sessions', i: 'items' };
   /// As it is now, or undefined if it was deleted.
-  const actual = (l: Loss): Json | undefined => {
-    const prefix = l.key[0] as Prefix;
-    return objects(LISTS[prefix].value[FIELDS[prefix]]).find((v) => keyFor(prefix, str(v.id)) === l.key);
-  };
-  const recuperable = (l: Loss) =>
-    ({ n: editable, s: seguimientoEditable, i: coleccionesEditable })[l.key[0] as Prefix].value;
+  const actual = (l: Loss): Json | undefined => elementOf(mundo.value, l.key);
+  function recuperable(l: Loss): boolean {
+    if (l.key.startsWith('s:')) return seguimientoEditable.value;
+    if (l.key.startsWith('i:')) return coleccionesEditable.value;
+    return editable.value;
+  }
   function recuperar(l: Loss) {
     if (!recuperable(l)) return;
     anotar(recover(l, mundo.value, Date.now(), ops.value.get(l.key)));

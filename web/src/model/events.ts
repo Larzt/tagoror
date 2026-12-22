@@ -22,6 +22,9 @@ export interface PlannerEvent {
   remind: boolean;
   remindBefore: number;
   expanded: boolean;
+  /// The link with Google Calendar; empty if it is only in Tagoror.
+  calendar: string;
+  googleId: string;
 }
 
 export interface Category {
@@ -81,6 +84,8 @@ export function readEvents(root: Json): PlannerEvent[] {
       remind: bool(o.remind),
       remindBefore: clamp(num(o.remindBefore, 10), 0, 24 * 60),
       expanded: bool(o.gcalExpanded),
+      calendar: str(o.gcalId) && str(o.gcalCal),
+      googleId: str(o.gcalId),
     };
   });
 }

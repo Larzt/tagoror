@@ -1,5 +1,5 @@
 import { isObject, type Json, num, objects } from './json';
-import { COLLECTIONS, NOTES, type Prefix, TRACKING } from './merge';
+import { COLLECTIONS, EVENTS, NOTES, type Prefix, TRACKING } from './merge';
 
 /// The desktop's side of the sync, for the tests: a pass of SyncEngine (list, download
 /// one by one, merge, decide what to upload, upload one by one without looking) and
@@ -10,16 +10,17 @@ import { COLLECTIONS, NOTES, type Prefix, TRACKING } from './merge';
 export type Files = Record<string, string>;
 const FIELDS = ['id', 'title', 'task', 'due', 'dueAtMs', 'repeat', 'fired', 'updated'];
 /// Where each thing keeps its words.
-export const WORDS: Record<Prefix, string> = { n: 'title', s: 'task', i: 'title' };
+export const WORDS: Record<Prefix, string> = { n: 'title', s: 'task', i: 'title', e: 'title' };
 const WEEK = 7 * 86_400_000;
 const PLACES: [Prefix, string, string][] = [
   ['n', NOTES, 'notes'],
   ['s', TRACKING, 'sessions'],
   ['i', COLLECTIONS, 'items'],
+  ['e', EVENTS, 'events'],
 ];
 
 export class Desktop {
-  lists: Record<Prefix, Json[]> = { n: [], s: [], i: [] };
+  lists: Record<Prefix, Json[]> = { n: [], s: [], i: [], e: [] };
   deleted = new Map<string, number>();
   orderUpdated = 0;
   /// The hash of each file when it was last merged or uploaded.
@@ -28,7 +29,7 @@ export class Desktop {
   private roots: Record<string, Json> = {};
   private there: Files = {};
   /// What is left of the pass that is running.
-  private left: ((drive: Files) => void)[] = [];
+  protected left: ((drive: Files) => void)[] = [];
   private uploads = 0;
 
   get notes() {
@@ -107,6 +108,13 @@ export class Desktop {
   private mergeAndPlan() {
     this.merge();
     for (const name of Object.keys(this.roots)) this.seen[name] = this.listing[name]!;
+    this.beforeUploading();
+  }
+  /// Google Calendar goes here: see calendar.testing.ts.
+  protected beforeUploading() {
+    this.plan();
+  }
+  protected plan() {
     for (const [, name] of PLACES) {
       const payload = this.payload(name);
       if (payload === this.there[name]) continue;
@@ -127,7 +135,7 @@ export class Desktop {
       if (!this.roots[name]) continue;
       const local = this.lists[kind];
       const added: Json[] = [];
-      for (const r of objects(this.roots[name][list]).map(known)) {
+      for (const r of objects(this.roots[name][list]).map((o) => (kind === 'e' ? o : known(o)))) {
         const tomb = this.deleted.get(`${kind}:${r.id}`);
         if (tomb !== undefined && tomb >= num(r.updated)) continue;
         const i = local.findIndex((n) => n.id === r.id);
@@ -166,12 +174,14 @@ export class Desktop {
 
   payload(name = NOTES): string {
     const sorted = (kind: Prefix) =>
-      this.lists[kind].map(known).sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
+      this.lists[kind].map((o) => (kind === 'e' ? o : known(o))).sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
     const root: Json =
       name === TRACKING
         ? { projects: [], sessions: sorted('s') }
         : name === COLLECTIONS
           ? { collections: [], items: sorted('i') }
+          : name === EVENTS
+          ? { categories: [], events: sorted('e') }
           : {
               areas: [],
               deleted: Object.fromEntries([...this.deleted].sort(([a], [b]) => (a < b ? -1 : 1))),

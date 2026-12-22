@@ -2,6 +2,7 @@ import type { Collection } from './collections';
 import { changed, type Loss } from './conflict';
 import { dayOf, relativeDay, timeLabel } from './dates';
 import { type Json, num, objects, str, strings } from './json';
+import { differs } from './eventmerge';
 import { KNOWN } from './merge';
 import type { Area } from './notes';
 import { type Project, words } from './tracking';
@@ -12,6 +13,7 @@ export interface Names {
   areas: Area[];
   projects: Project[];
   collections: Collection[];
+  categories?: { id: string; name: string }[];
 }
 export interface Difference {
   name: string;
@@ -26,6 +28,11 @@ const moment: Say = (v) =>
 const count = (one: string, many: string): Say => (v) => {
   const n = Array.isArray(v) ? v.length : 0;
   return n ? `${n} ${n === 1 ? one : many}` : '';
+};
+const when: Say = (v, e) => {
+  const today = dayOf(Date.now());
+  const days = [str(v), str(e.endDate)].filter(Boolean).map((d) => relativeDay(d, today));
+  return `${days.join(' – ')}${e.allDay ? ', todo el día' : ` ${str(e.start)}–${str(e.end)}`}`;
 };
 const REPEATS: Record<string, string> = { weekly: 'Cada semana', yearly: 'Cada año' };
 
@@ -57,6 +64,18 @@ const FIELDS: Record<string, [string, string, Say][]> = {
     ['note', 'Nota', text],
     ['tags', 'Etiquetas', (v) => strings(v).join(', ')],
   ],
+  e: [
+    ['title', 'Título', text],
+    ['kind', 'Tipo', (v) => (v === 'task' ? 'Tarea' : 'Evento')],
+    ['date', 'Cuándo', when],
+    ['repeat', 'Se repite', (v, e) =>
+      (['No', 'Cada día', 'Cada semana', 'Cada mes', 'Cada año'][num(v)] ?? 'Sí') +
+      (num(v) && e.until ? `, hasta ${relativeDay(str(e.until), dayOf(Date.now())).toLowerCase()}` : '')],
+    ['category', 'Categoría', (v, _, { categories }) => categories?.find((c) => c.id === (str(v) || 'work'))?.name ?? str(v)],
+    ['description', 'Descripción', text],
+    ['remind', 'Aviso', (v, e) => (v === true ? `${num(e.remindBefore, 10)} min antes` : 'Sin aviso')],
+    ['doneOn', 'Días hechos', (v) => strings(v).sort().join(', ')],
+  ],
 };
 
 export const titleOf = (loss: Loss, now: Json | undefined): string => {
@@ -70,11 +89,12 @@ export function differences(loss: Loss, now: Json | undefined, names: Names): Di
   const lost = loss.element;
   const fields = FIELDS[loss.key[0]!] ?? [];
   if (!lost) return [];
-  const differ = now && changed(lost, now, KNOWN[loss.key[0]!]!);
+  const event = loss.key.startsWith('e:');
+  const differ = event ? undefined : now && changed(lost, now, KNOWN[loss.key[0]!]!);
   const out = fields
     .filter(([f]) => !differ || differ.includes(f))
     .map(([f, name, say]) => ({ name, lost: say(lost[f], lost, names), now: now ? say(now[f], now, names) : '' }))
     .filter((d) => d.lost !== d.now);
-  if (differ?.length && !out.length) out.push({ name: 'Otros datos', lost: 'distintos', now: 'distintos' });
+  if (now && (event ? differs(lost, now) : differ?.length) && !out.length) out.push({ name: 'Otros datos', lost: 'distintos', now: 'distintos' });
   return out;
 }
