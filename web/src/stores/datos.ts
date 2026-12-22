@@ -12,7 +12,7 @@ import { dayOf, timeLabel } from '../model/dates';
 import { createNote, deleteNote, type NewNote, patchNote } from '../model/edit';
 import { readCategories, readEvents } from '../model/events';
 import { type Json, objects, str } from '../model/json';
-import { applyOps, type Op, pruneOps } from '../model/merge';
+import { applyOps, type Op, reopen, settle } from '../model/merge';
 import { readAreas, readNotes } from '../model/notes';
 import { readTimers } from '../model/timers';
 import { isOpen, readProjects, readSessions } from '../model/tracking';
@@ -21,6 +21,7 @@ const REFRESH_MS = 60_000;
 const IMAGES_AT_ONCE = 4;
 /// Changes close together go up in one go.
 const UPLOAD_AFTER_MS = 1500;
+const RETRY_MS = 30_000;
 /// How long an uploaded change is kept, to put it back if a computer that was
 /// halfway through its own pass writes over it.
 const KEEP_MS = 30 * 86_400_000;
@@ -62,8 +63,6 @@ function explain(e: unknown, account: string): string {
         return 'No hay conexión con Google Drive.';
       case 'carpeta-no-visible':
         return `No se ve la carpeta Tagoror en la cuenta ${account || 'conectada'}. Comprueba que es la misma que usa el ordenador.`;
-      case 'cambia-sin-parar':
-        return 'Otro equipo está cambiando las notas a la vez. Se volverá a intentar.';
       case 'json-ilegible':
       case 'falta-archivo':
         return fileProblem(e.code, e.message);
@@ -91,6 +90,8 @@ export const useDatos = defineStore('datos', () => {
   const ops = shallowRef<ReadonlyMap<string, Op>>(new Map());
   const modo = ref<Modo>('lectura');
   const cambiando = ref(false);
+  /// The account just signed in with, when changes of the previous one would be lost.
+  const otraCuenta = ref('');
   let backedUp = 0;
 
   // Memory only, and out of the reactive state.
@@ -182,11 +183,14 @@ export const useDatos = defineStore('datos', () => {
   ///
   /// `target` is the mode to end up in: it only changes along with the data, so
   /// what is on screen always belongs to the folder that is written to.
-  async function leer(target: Modo = modo.value) {
+  ///
+  /// `discard` is how many waiting changes the user has agreed to lose by moving to
+  /// another account or folder; with more than those, it stops and asks.
+  async function leer(target: Modo = modo.value, discard = 0) {
     if (!conectado.value || estado.value === 'leyendo') return;
     clearTimeout(timer);
     const mine = ++attempt;
-    error.value = '';
+    error.value = otraCuenta.value = '';
     estado.value = 'leyendo';
     let account = '';
     try {
@@ -195,19 +199,21 @@ export const useDatos = defineStore('datos', () => {
       const otherAccount = account !== cuenta.value;
       // Writing was allowed for one account, not for whichever comes next.
       if (otherAccount) target = 'lectura';
+      const asks = () => {
+        if ((!otherAccount && target === modo.value) || pendientes.value <= discard) return false;
+        if (otherAccount) otraCuenta.value = account;
+        else error.value = 'Hay cambios sin subir: confirma antes de cambiar.';
+        estado.value = 'parado';
+        return true;
+      };
+      if (asks()) return;
       if (target === 'pruebas' && target !== modo.value) await prepareTests(drive);
       if (mine !== attempt) return;
       const other = otherAccount || target !== modo.value;
       const known = other ? new Map<string, Cached>() : files.value;
       const got = await pull(drive, known, target === 'pruebas' ? TEST_FOLDER : undefined);
       if (mine !== attempt) return;
-      if (otherAccount && pendientes.value) {
-        desconectar();
-        forceChooser = true;
-        estado.value = 'parado';
-        error.value = `Hay cambios sin subir de ${cuenta.value}. Conecta con esa cuenta para no perderlos.`;
-        return;
-      }
+      if (asks()) return;
 
       const next = new Map(known);
       for (const f of got.files) next.set(f.name, f);
@@ -271,8 +277,11 @@ export const useDatos = defineStore('datos', () => {
     mine: number,
   ) {
     const read = files.value.get('notes.json')!;
-    const batch = [...ops.value.values()];
-    const after = await pushNotes(drive, file, read, pruneOps(read.root, batch, Date.now(), KEEP_MS), async () => {
+    // What a computer wrote over shows as waiting until it is back.
+    const { batch, expired } = reopen(read.root, [...ops.value.values()], Date.now(), KEEP_MS);
+    ops.value = new Map(batch.map((op) => [op.key, op]));
+    void db.saveOps([], expired).catch(() => {});
+    const { file: after, confirmed } = await pushNotes(drive, file, read, batch, async () => {
       if (modo.value !== 'real' || backedUp) return;
       const now = Date.now();
       await backUp(drive, listing, `${dayOf(now)} ${timeLabel(now).replace(':', '.')}`);
@@ -281,26 +290,26 @@ export const useDatos = defineStore('datos', () => {
     });
     if (mine !== attempt) return;
 
-    const now = Date.now();
-    const kept = pruneOps(after.root, batch, now, KEEP_MS).map((op) => (op.sent ? op : { ...op, sent: now }));
-    const next = new Map(ops.value);
-    // Those changed again meanwhile are left alone.
-    const settled = batch.filter((op) => next.get(op.key) === op);
-    for (const op of settled) next.delete(op.key);
-    const arrived = kept.filter((op) => settled.some((s) => s.key === op.key));
-    for (const op of arrived) next.set(op.key, op);
     files.value = new Map(files.value).set(after.name, after);
-    ops.value = next;
+    if (confirmed) {
+      const done = settle(ops.value, batch, after.root, Date.now());
+      ops.value = done.ops;
+      await db.saveOps(done.arrived, done.dropped).catch(() => {});
+    } else {
+      const waiting = reopen(after.root, [...ops.value.values()], Date.now(), KEEP_MS).batch;
+      ops.value = new Map(waiting.map((op) => [op.key, op]));
+      await db.saveOps(waiting).catch(() => {});
+      error.value =
+        'Otro equipo está cambiando las notas a la vez. Tus cambios siguen pendientes y se volverá a intentar.';
+      programar(RETRY_MS);
+    }
     await db.save([after], meta(), false).catch(() => {});
-    await db
-      .saveOps(arrived, settled.filter((op) => !arrived.some((a) => a.key === op.key)))
-      .catch(() => {});
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
-  function programar() {
+  function programar(ms = UPLOAD_AFTER_MS) {
     clearTimeout(timer);
-    if (conectado.value) timer = setTimeout(() => void leer(), UPLOAD_AFTER_MS);
+    if (conectado.value) timer = setTimeout(() => void leer(), ms);
   }
 
   function anotar(op: Op | null) {
@@ -326,15 +335,20 @@ export const useDatos = defineStore('datos', () => {
     if (note) anotar(deleteNote(note, Date.now()));
   }
 
-  /// Another folder, or writing or not. What is waiting goes up first.
-  async function cambiarModo(target: Modo) {
+  /// Another folder, or writing or not. `discard` as in leer().
+  async function cambiarModo(target: Modo, discard: number) {
     if (!conectado.value || estado.value !== 'parado' || target === modo.value) return;
     cambiando.value = true;
-    if (pendientes.value && modo.value === 'real') await leer();
-    if (pendientes.value && modo.value === 'real')
-      error.value ||= 'Quedan cambios sin subir: súbelos antes de cambiar.';
-    else await leer(target);
+    await leer(target, discard);
     cambiando.value = false;
+  }
+
+  /// Answer to `otraCuenta`: lose those changes, or go back to their account.
+  function resolverCuenta(discard: number) {
+    if (discard) return leer(modo.value, discard);
+    otraCuenta.value = '';
+    desconectar();
+    forceChooser = true;
   }
 
   function desconectar() {
@@ -365,7 +379,7 @@ export const useDatos = defineStore('datos', () => {
     forgetUrls();
     files.value = new Map();
     problemas.value = [];
-    cuenta.value = error.value = '';
+    cuenta.value = error.value = otraCuenta.value = '';
     leidoEn.value = 0;
     estado.value = 'parado';
   }
@@ -442,8 +456,8 @@ export const useDatos = defineStore('datos', () => {
     cargado, estado, conectado, error, avisos, cuenta, leidoEn, hayDatos,
     notas, areas, temporizadores, cumples, eventos, categorias,
     proyectos, sesiones, abiertas, colecciones, elementos,
-    modo, cambiando, pendientes, editable,
+    modo, cambiando, pendientes, editable, otraCuenta,
     preparar, conectar, leer, refrescar, despedir, olvidar, imagen,
-    bruta, crearNota, cambiarNota, borrarNota, cambiarModo,
+    bruta, crearNota, cambiarNota, borrarNota, cambiarModo, resolverCuenta,
   };
 });

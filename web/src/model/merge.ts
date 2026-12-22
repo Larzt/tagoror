@@ -89,19 +89,49 @@ export function applyOps(root: Json, ops: Iterable<Op>): Json {
 const unknownOf = (note: Json): Json =>
   Object.fromEntries(Object.entries(note).filter(([k]) => !KNOWN.has(k)));
 
-/// The changes still worth keeping: not those Drive has something newer for, nor
-/// those that got there more than `keepMs` ago.
+/// The changes to upload, before each pass. All of them, even those Drive already has
+/// something newer for: that newer thing may be gone by the time of uploading.
 ///
-/// One that has arrived is kept for a while because the desktop uploads without
-/// looking: if it was halfway through a pass, it writes over the phone's version,
-/// and this is what puts it back.
-export function pruneOps(root: Json, ops: Iterable<Op>, now: number, keepMs: number): Op[] {
+/// One that has arrived is kept for `keepMs` because the desktop uploads without
+/// looking: if it was halfway through a pass, it writes over the phone's version. Then
+/// it is waiting again (`sent` back to 0), and this is what puts it back.
+export function reopen(
+  root: Json,
+  ops: Op[],
+  now: number,
+  keepMs: number,
+): { batch: Op[]; expired: Op[] } {
+  const old = (op: Op) => op.sent > 0 && now - op.sent > keepMs;
+  return {
+    batch: ops
+      .filter((op) => !old(op))
+      .map((op) => (op.sent && applyOps(root, [op]) !== root ? { ...op, sent: 0 } : op)),
+    expired: ops.filter(old),
+  };
+}
+
+/// After a confirmed upload: which changes of the batch are marked as uploaded, and
+/// which are forgotten because Drive has something newer. Those changed again
+/// meanwhile are left alone.
+export function settle(
+  ops: ReadonlyMap<string, Op>,
+  batch: Op[],
+  root: Json,
+  now: number,
+): { ops: Map<string, Op>; arrived: Op[]; dropped: Op[] } {
   const byKey = new Map(notesOf(root).map((n) => [keyOf(n), n]));
   const deleted = tombstones(root);
-  return [...ops].filter((op) => {
-    if (op.sent && now - op.sent > keepMs) return false;
-    return !beaten(op, byKey.get(op.key), op.key in deleted ? num(deleted[op.key]) : undefined);
-  });
+  const lost = (op: Op) =>
+    beaten(op, byKey.get(op.key), op.key in deleted ? num(deleted[op.key]) : undefined);
+  const settled = batch.filter((op) => ops.get(op.key) === op);
+  const dropped = settled.filter(lost);
+  const arrived = settled
+    .filter((op) => !lost(op))
+    .map((op) => (op.sent ? op : { ...op, sent: now }));
+  const next = new Map(ops);
+  for (const op of dropped) next.delete(op.key);
+  for (const op of arrived) next.set(op.key, op);
+  return { ops: next, arrived, dropped };
 }
 
 /// The same content, whatever the order of the keys: Qt and JavaScript write the

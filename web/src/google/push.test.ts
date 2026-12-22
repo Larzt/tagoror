@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Json } from '../model/json';
+import { Desktop } from '../model/desktop.testing';
 import type { Op } from '../model/merge';
 import { Drive } from './drive';
 import { backUp, prepareTests, pushNotes } from './push';
 
 /// A Drive in memory. `before` runs ahead of each request, to get in the middle.
-function fakeDrive(before: (method: string, path: string) => void = () => {}) {
+type Before = (method: string, path: string) => void;
+function fakeDrive(before: Before = () => {}) {
   const files = new Map<string, { id: string; name: string; parent: string; text?: string }>();
   let next = 0;
   const add = (name: string, parent: string, text?: string) => {
@@ -52,7 +54,7 @@ const ROOT = { notes: [{ id: 'a', updated: 1, title: 'PC' }], deleted: {}, order
 const put = (id: string, updated: number): Op => ({
   key: `n:${id}`, kind: 'put', updated, element: { id, updated, title: 'móvil' }, sent: 0,
 });
-function withNotes(before?: (method: string, path: string) => void) {
+function withNotes(before?: Before) {
   const fake = fakeDrive(before);
   const text = JSON.stringify(ROOT);
   const id = fake.add('notes.json', 'carpeta', text);
@@ -67,14 +69,16 @@ describe('subir', () => {
     const t = withNotes();
     const out = await pushNotes(t.drive, t.file, t.read, [put('b', 5)], nothing);
     expect(t.now()).toEqual({ ...ROOT, notes: [{ id: 'b', updated: 5, title: 'móvil' }, ROOT.notes[0]] });
-    expect(out.root).toEqual(t.now());
-    expect(t.calls).toEqual([`GET /files/${t.id}`, `PATCH /files/${t.id}`]);
+    expect(out.confirmed).toBe(true);
+    expect(out.file.root).toEqual(t.now());
+    const [get, patch] = [`GET /files/${t.id}`, `PATCH /files/${t.id}`];
+    expect(t.calls).toEqual([get, patch, get]);
   });
 
   it('sin diferencias no hace ni una petición', async () => {
     const t = withNotes();
     const copy = vi.fn(nothing);
-    expect(await pushNotes(t.drive, t.file, t.read, [put('a', 0)], copy)).toBe(t.read);
+    expect((await pushNotes(t.drive, t.file, t.read, [put('a', 0)], copy)).file).toBe(t.read);
     expect(t.calls).toEqual([]);
     expect(copy).not.toHaveBeenCalled();
   });
@@ -104,9 +108,7 @@ describe('subir', () => {
       if (method === 'GET' && path.startsWith('/files/'))
         t.files.get(t.id)!.text = JSON.stringify({ ...ROOT, orderUpdated: ++n });
     });
-    await expect(pushNotes(t.drive, t.file, t.read, [put('a', 5)], nothing)).rejects.toMatchObject({
-      code: 'cambia-sin-parar',
-    });
+    expect((await pushNotes(t.drive, t.file, t.read, [put('a', 5)], nothing)).confirmed).toBe(false);
     expect(t.calls.some((c) => c.startsWith('PATCH'))).toBe(false);
   });
 
@@ -115,6 +117,62 @@ describe('subir', () => {
     const fail = () => Promise.reject(new Error('sin copia'));
     await expect(pushNotes(t.drive, t.file, t.read, [put('a', 5)], fail)).rejects.toThrow('sin copia');
     expect(t.now()).toEqual(ROOT);
+  });
+});
+
+/// A computer that uploads right before the nth request of one kind.
+describe('el PC se cuela', () => {
+  function crossing(method: string, nth: number, times = 1) {
+    const pc = new Desktop();
+    pc.create('a', 'a', 1);
+    let seen = 0;
+    let clock = 100;
+    const t = withNotes((m) => {
+      if (m !== method || ++seen < nth || times-- <= 0) return;
+      ++clock;
+      pc.create(`pc${clock}`, 'del PC', clock);
+      expect(pc.upload(file)).toBe(true);
+    });
+    t.files.get(t.id)!.text = pc.payload();
+    const file = { get text() { return t.files.get(t.id)!.text!; }, set text(v: string) { t.files.get(t.id)!.text = v; } };
+    pc.download(file);
+    const read = { name: 'notes.json', md5: `md5:${file.text}`, root: t.now() };
+    const has = (id: string) => (t.now().notes as Json[]).some((n) => n.id === id);
+    const run = () => pushNotes(t.drive, t.file, read, [put('movil', 50)], nothing);
+    const patches = () => t.calls.filter((c) => c.startsWith('PATCH')).length;
+    return { pc, file, has, run, patches };
+  }
+
+  it('entre la comprobación y la subida: queda lo del móvil, y el PC repone lo suyo', async () => {
+    const x = crossing('PATCH', 1);
+    const out = await x.run();
+    expect(out.confirmed).toBe(true);
+    expect([x.has('movil'), x.has('pc101')]).toEqual([true, false]);
+    x.pc.download(x.file);
+    expect(x.pc.upload(x.file)).toBe(true);
+    expect([x.has('movil'), x.has('pc101')]).toEqual([true, true]);
+    x.pc.download(x.file);
+    expect(x.pc.upload(x.file)).toBe(false);
+  });
+
+  it('entre la subida y la consulta: lo ve, mezcla y sube otra vez', async () => {
+    const x = crossing('GET', 2);
+    expect((await x.run()).confirmed).toBe(true);
+    expect([x.has('movil'), x.has('pc101')]).toEqual([true, true]);
+    expect(x.patches()).toBe(2);
+  });
+
+  it('si pasa las tres veces, no lo da por subido', async () => {
+    let gets = 0;
+    const t = withNotes((m, path) => {
+      if (m === 'GET') ++gets;
+      if (m === 'GET' && t.calls.at(-1)?.startsWith('PATCH') && path.startsWith('/files/'))
+        t.files.get(t.id)!.text = JSON.stringify({ ...ROOT, orderUpdated: 100 + gets });
+    });
+    const out = await pushNotes(t.drive, t.file, t.read, [put('movil', 50)], nothing);
+    expect(out.confirmed).toBe(false);
+    expect(t.calls.filter((c) => c.startsWith('PATCH'))).toHaveLength(3);
+    expect(out.file.root).toEqual(t.now());
   });
 });
 

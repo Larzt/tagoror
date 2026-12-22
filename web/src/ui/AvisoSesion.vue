@@ -3,6 +3,7 @@ import { useDatos } from '../stores/datos';
 import Icono from './Icono.vue';
 
 const datos = useDatos();
+const cambios = (n: number) => (n === 1 ? '1 cambio' : `${n} cambios`);
 </script>
 
 <template>
@@ -12,14 +13,24 @@ const datos = useDatos();
       <div>
         <h2>Vuelve a conectar con Drive</h2>
         <p v-if="datos.pendientes">
-          {{ datos.pendientes === 1 ? 'Hay 1 cambio guardado' : `Hay ${datos.pendientes} cambios guardados` }}
-          en el móvil. Se subirán al conectar.
+          Hay {{ cambios(datos.pendientes) }} sin subir en el móvil. Se subirán al conectar.
         </p>
         <p v-else>Mientras tanto ves lo último que se guardó en el móvil.</p>
       </div>
     </div>
     <button @click="datos.conectar">
       {{ datos.estado === 'esperando' ? 'Esperando a Google… Reintentar' : 'Conectar' }}
+    </button>
+  </section>
+  <section v-if="datos.otraCuenta" aria-label="Otra cuenta" class="sesion">
+    <h2>Has entrado con {{ datos.otraCuenta }}</h2>
+    <p>
+      Hay {{ cambios(datos.pendientes) }} sin subir de {{ datos.cuenta }}. Si cambias de cuenta, se
+      perderán.
+    </p>
+    <button @click="datos.resolverCuenta(0)">Volver a mi cuenta</button>
+    <button class="perder" @click="datos.resolverCuenta(datos.pendientes)">
+      Perder {{ cambios(datos.pendientes) }} y cambiar
     </button>
   </section>
   <p v-if="datos.modo === 'pruebas'" class="pruebas">
@@ -67,6 +78,11 @@ button {
   color: #1d1405;
   font-size: 15px;
   font-weight: 600;
+}
+.perder {
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--alert);
 }
 .pruebas {
   margin: 0 4px;

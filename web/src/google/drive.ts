@@ -18,8 +18,7 @@ export type DriveErrorCode =
   | 'varias-carpetas'
   | 'falta-archivo'
   | 'archivo-repetido'
-  | 'json-ilegible'
-  | 'cambia-sin-parar';
+  | 'json-ilegible';
 
 export class DriveError extends Error {
   constructor(readonly code: DriveErrorCode, detail = '') {

@@ -19,7 +19,11 @@ const TITLES: Record<string, string> = {
 };
 const datos = useDatos();
 const confirmando = ref(false);
-const activando = ref(false);
+/// The mode waiting for a yes.
+const activando = ref<Modo | null>(null);
+const cambios = computed(() =>
+  datos.pendientes === 1 ? '1 cambio sin subir' : `${datos.pendientes} cambios sin subir`,
+);
 const MODOS: { id: Modo; nombre: string; detalle: string }[] = [
   { id: 'lectura', nombre: 'Solo leer', detalle: 'No se escribe nada en Drive.' },
   {
@@ -34,12 +38,15 @@ const MODOS: { id: Modo; nombre: string; detalle: string }[] = [
   },
 ];
 function elegir(modo: Modo) {
-  activando.value = modo === 'real' && datos.modo !== 'real';
-  if (!activando.value) void datos.cambiarModo(modo);
+  activando.value = null;
+  if (modo === datos.modo) return;
+  if (modo === 'real' || datos.pendientes) activando.value = modo;
+  else void datos.cambiarModo(modo, 0);
 }
 function activar() {
-  activando.value = false;
-  void datos.cambiarModo('real');
+  const modo = activando.value;
+  activando.value = null;
+  if (modo) void datos.cambiarModo(modo, datos.pendientes);
 }
 const titulo = computed(() => TITLES[props.pagina]);
 const proximos = computed(() => upcoming(datos.cumples, hoy.value));
@@ -162,13 +169,19 @@ async function olvidar() {
         </div>
         <p v-if="!datos.conectado" class="pie">Conecta con Drive para cambiarlo.</p>
         <section v-if="activando" class="tarjeta">
-          <p class="texto">
+          <p v-if="datos.pendientes" class="texto aviso">
+            Hay {{ cambios }}. Si cambias de modo ahora, se {{ datos.pendientes === 1 ? 'perderá' : 'perderán' }}.
+            Para conservarlos, cancela y pulsa «Sincronizar ahora».
+          </p>
+          <p v-if="activando === 'real'" class="texto">
             A partir de ahora, lo que cambies aquí cambia también en el ordenador.
             {{ datos.modo === 'pruebas' ? 'Lo que has hecho en las pruebas se queda en su carpeta.' : '' }}
           </p>
           <div class="botones">
-            <button class="secundario" @click="activando = false">Cancelar</button>
-            <button class="secundario" @click="activar">Activar</button>
+            <button class="secundario" @click="activando = null">Cancelar</button>
+            <button class="secundario" :class="{ peligro: datos.pendientes }" @click="activar">
+              {{ datos.pendientes ? 'Perderlos y cambiar' : activando === 'real' ? 'Activar' : 'Cambiar' }}
+            </button>
           </div>
         </section>
         <p class="pie">
@@ -181,11 +194,13 @@ async function olvidar() {
         <section v-else class="tarjeta">
           <p class="texto">
             Se borra la copia de este móvil. En Drive y en el ordenador no cambia nada.
-            <strong v-if="datos.pendientes">Se perderán los cambios sin subir: {{ datos.pendientes }}.</strong>
+            <strong v-if="datos.pendientes" class="aviso">Hay {{ cambios }}: se {{ datos.pendientes === 1 ? 'perderá' : 'perderán' }}.</strong>
           </p>
           <div class="botones">
             <button class="secundario" @click="confirmando = false">Cancelar</button>
-            <button class="secundario peligro" @click="olvidar">Quitar</button>
+            <button class="secundario peligro" @click="olvidar">
+              {{ datos.pendientes ? 'Perderlos y quitar' : 'Quitar' }}
+            </button>
           </div>
         </section>
       </template>
@@ -314,6 +329,12 @@ dt {
 dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+.aviso {
+  color: var(--amber);
+}
+.aviso + .texto {
+  margin-top: 10px;
 }
 .peligro {
   color: var(--alert);

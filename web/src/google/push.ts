@@ -7,39 +7,53 @@ import { type Cached, FILES, readFile } from './pull';
 
 export const TEST_FOLDER = 'Tagoror-pruebas';
 export const BACKUP_FOLDER = 'Tagoror-copias';
-const TRIES = 5;
+const UPLOADS = 3;
+const CHECKS = 6;
 
-/// Uploads these changes to notes.json, merged with what Drive has right now. Hands
-/// back the file as it ends up; without real differences nothing is uploaded.
+export interface Pushed {
+  /// The file as it was last seen in Drive.
+  file: Cached;
+  /// Whether every change was seen there after uploading, or had already lost.
+  confirmed: boolean;
+}
+
+/// Uploads these changes to notes.json, merged with what Drive has right now, and
+/// looks again: only what is still there counts as uploaded. If someone wrote over
+/// it, their file is merged and uploaded, up to three times.
 ///
-/// Drive cannot be asked to write "only if nobody else has", so it is checked just
-/// before. The moment in between is covered by keeping the changes for a while (see
-/// pruneOps()), and by the desktop, which merges again what it still has.
+/// Drive cannot be asked to write "only if nobody else has". What a computer uploads
+/// between the check and the upload is replaced here, but that computer still has it
+/// and puts it back on its next pass: the content is no longer the one it left.
 export async function pushNotes(
-  drive: Drive,
+  drive: Pick<Drive, 'stat' | 'readJson' | 'writeJson'>,
   file: DriveFile,
   read: Cached,
   ops: Op[],
   beforeWriting: () => Promise<void>,
-): Promise<Cached> {
+): Promise<Pushed> {
   let current = read;
   let ready = false;
-  for (let i = 0; i < TRIES; ++i) {
+  let uploads = 0;
+  for (let checks = 0; ; ++checks) {
     const merged: Json = applyOps(current.root, ops);
-    if (sameContent(merged, current.root)) return current;
+    if (sameContent(merged, current.root)) return { file: current, confirmed: true };
+    if (uploads === UPLOADS || checks === CHECKS) return { file: current, confirmed: false };
     if (!ready) await beforeWriting();
     ready = true;
 
-    const there = await drive.stat(file);
-    if (!there.md5Checksum) throw new DriveError('google-error', 'archivo sin md5');
-    if (there.md5Checksum !== current.md5) {
-      current = await readFile(drive, there);
+    const before = await drive.stat(file);
+    if (!before.md5Checksum) throw new DriveError('google-error', 'archivo sin md5');
+    if (before.md5Checksum !== current.md5) {
+      current = await readFile(drive, before);
       continue;
     }
     const written = await drive.writeJson(file, merged);
-    return { name: current.name, md5: written.md5Checksum ?? '', root: merged };
+    ++uploads;
+    const after = await drive.stat(file);
+    if (written.md5Checksum && after.md5Checksum === written.md5Checksum)
+      return { file: { name: current.name, md5: written.md5Checksum, root: merged }, confirmed: true };
+    current = await readFile(drive, after);
   }
-  throw new DriveError('cambia-sin-parar', file.name);
 }
 
 /// Dated copies of the synced files, outside the folder the desktop reads. If one

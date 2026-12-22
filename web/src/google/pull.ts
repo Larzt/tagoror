@@ -31,7 +31,7 @@ export interface Pulled {
 }
 
 /// A file, checked: without its list it is damaged, not empty.
-export async function readFile(drive: Drive, file: DriveFile): Promise<Cached> {
+export async function readFile(drive: Pick<Drive, 'readJson'>, file: DriveFile): Promise<Cached> {
   const root = await drive.readJson(file);
   const list = root[FILES[file.name]!];
   if (!Array.isArray(list) || !list.every(isObject))
