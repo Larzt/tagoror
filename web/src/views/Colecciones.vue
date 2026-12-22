@@ -15,6 +15,7 @@ import {
   SORT_KEYS,
   type SortKey,
   sortedItems,
+  typedPage,
 } from '../model/collections';
 import { dayOf, shortDate } from '../model/dates';
 import { str } from '../model/json';
@@ -147,8 +148,8 @@ function escribirDesdeFicha(i: Item) {
   escribir(i);
 }
 function guardarPagina(i: Item) {
-  const page = Number(pagina.value.trim());
-  if (pagina.value.trim() && Number.isInteger(page) && page >= 0)
+  const page = typedPage(pagina.value);
+  if (page !== null)
     datos.cambiarElemento(i.id, (raw) => pagePatch(raw, page));
   escribiendo.value = '';
 }

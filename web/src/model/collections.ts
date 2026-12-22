@@ -180,6 +180,12 @@ export const pagePatch = (raw: Json, page: number): Json => {
   const { total } = readItem(raw);
   return { progress: Math.max(0, total > 0 ? Math.min(page, total) : page) };
 };
+/// The page typed, or null if it is not one: then nothing is saved. As QString::toInt()
+/// on the desktop, which has no pages beyond 32 bits either.
+export function typedPage(text: string): number | null {
+  const page = /^\d+$/.test(text.trim()) ? Number(text) : NaN;
+  return page <= 2_147_483_647 ? page : null;
+}
 export const addPages = (raw: Json, pages: number): Json =>
   pagePatch(raw, readItem(raw).progress + pages);
 

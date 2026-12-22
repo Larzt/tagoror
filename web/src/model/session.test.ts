@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addPages, pagePatch, ratingPatch, readCollections, statePatch } from './collections';
+import { addPages, pagePatch, ratingPatch, readCollections, statePatch, typedPage } from './collections';
 import type { Json } from './json';
 import type { Put } from './merge';
 import {
@@ -149,6 +149,13 @@ describe('colecciones', () => {
     expect(pagePatch(item(), 500)).toEqual({ progress: 100 });
     expect(pagePatch(item({ total: 0 }), 500)).toEqual({ progress: 500 });
     expect(pagePatch(item(), -3)).toEqual({ progress: 0 });
+  });
+  it('la página escrita: vacía o ilegible no guarda nada; 0 vale; de más, el total sin terminar', () => {
+    for (const bad of ['', '  ', '-1', '12a', '1.5', '1e2', '0x10', '9999999999']) expect(typedPage(bad), bad).toBeNull();
+    expect([typedPage('0'), typedPage(' 213 '), typedPage('007')]).toEqual([0, 213, 7]);
+    const reading = item({ state: 'y', progress: 40, started: 1 });
+    expect(pagePatch(reading, typedPage('0')!)).toEqual({ progress: 0 });
+    expect(pagePatch(reading, typedPage('999')!)).toEqual({ progress: 100 });
   });
   it('empezar apunta la fecha solo la primera vez', () => {
     expect(statePatch(item(), c!, 'y', 5)).toEqual({ state: 'y', started: 5 });
