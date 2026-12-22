@@ -64,8 +64,8 @@ const recargar = () => location.reload();
       <KeepAlive>
         <Notas v-if="actual === 'notas' && !nota" />
       </KeepAlive>
+      <!-- With v-if alone every section gets the same key, and KeepAlive reuses the first. -->
       <KeepAlive>
-        <!-- With v-if alone every section gets the same key, and KeepAlive the first one. -->
         <component :is="VIEWS[actual]" v-if="VIEWS[actual]" :key="actual" />
       </KeepAlive>
       <Mas v-if="actual === 'mas'" :pagina="detalle" />
