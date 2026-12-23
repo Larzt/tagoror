@@ -86,7 +86,9 @@ signals:
     void quitRequested();
     void googleConnectRequested();
     void googleCancelRequested();
-    void googleDisconnectRequested();
+    /// From Drive's card or Calendar's section: Panel asks first, since more than
+    /// that one goes.
+    void googleDisconnectRequested(QWidget *anchor);
     void syncNowRequested();
     void syncProviderPicked(const QString &id);
     void syncWhenPicked(int when);   ///< SyncController::When

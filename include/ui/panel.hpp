@@ -141,6 +141,7 @@ private:
     /// Asks inside a menu what to do with its notes: by default they move to
     /// another area; deleting them is an explicit option.
     void confirmDeleteArea(const QString &id);
+    void confirmGoogleDisconnect(QWidget *anchor);
     void openMoveNoteMenu(Note *n, const QPoint &globalPos);
     void moveNoteToArea(Note *n, const QString &areaId);
     /// @}

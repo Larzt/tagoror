@@ -868,7 +868,7 @@ QWidget *Panel::buildBody() {
     connect(m_sync, &SyncController::changed, this, [this] { refreshNotices(); });
     connect(m_settings, &SettingsView::googleConnectRequested, m_drive, &DriveSync::connectAccount);
     connect(m_settings, &SettingsView::googleCancelRequested, m_drive, &DriveSync::cancel);
-    connect(m_settings, &SettingsView::googleDisconnectRequested, m_drive, &DriveSync::disconnectAccount);
+    connect(m_settings, &SettingsView::googleDisconnectRequested, this, &Panel::confirmGoogleDisconnect);
     connect(m_settings, &SettingsView::syncProviderPicked, this, [this](const QString &id) {
         m_sync->setProvider(id);
         m_settings->refresh();
@@ -1949,6 +1949,18 @@ void Panel::removeCategory(Event::Category *c) {
         refreshSettings();   // that calendar's switch
     }
     refreshPlanner();
+}
+
+/// Google grants access to Tagoror as a whole, so revoking it goes further than
+/// the section it is asked from.
+void Panel::confirmGoogleDisconnect(QWidget *anchor) {
+    auto *menu = new Popup(m_theme, this);
+    menu->addHeader(L("Desconectar Google"));
+    menu->addText(L("También se desconectan Google Drive y la web del móvil, y puede que tus otros "
+                    "ordenadores: Google retira el permiso a Tagoror en conjunto."));
+    menu->addText(L("Tus notas y eventos no se borran, ni aquí ni en Google."));
+    menu->addItem("minus", L("Desconectar"), QString(), [this] { m_drive->disconnectAccount(); });
+    menu->showBelow(anchor);
 }
 
 void Panel::openCalendarTarget(QWidget *anchor) {

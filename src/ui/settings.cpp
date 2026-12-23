@@ -812,12 +812,12 @@ void SettingsView::addProvider(const QString &id, const QString &icon, const QSt
         return e;
     };
     const auto actionRow = [this, col](const QString &label, bool enabled,
-                                       std::function<void()> clicked) {
+                                       std::function<void(QWidget *)> clicked) {
         auto *row = new QHBoxLayout;
         row->addStretch();
         auto *b = actionButton(label);
         b->setEnabled(enabled);
-        connect(b, &QToolButton::clicked, this, [clicked] { clicked(); });
+        connect(b, &QToolButton::clicked, this, [clicked, b] { clicked(b); });
         row->addWidget(b);
         col->addLayout(row);
         return b;
@@ -840,12 +840,12 @@ void SettingsView::addProvider(const QString &id, const QString &icon, const QSt
         account->setToolTip(line);
         col->addWidget(account);
         if (g->state() == DriveSync::Idle)
-            actionRow(L("Desconectar"), true, [this] { emit googleDisconnectRequested(); });
+            actionRow(L("Desconectar"), true, [this](QWidget *anchor) { emit googleDisconnectRequested(anchor); });
         else if (g->state() == DriveSync::Authorizing)
-            actionRow(L("Cancelar"), true, [this] { emit googleCancelRequested(); });
+            actionRow(L("Cancelar"), true, [this](QWidget *) { emit googleCancelRequested(); });
         else
             actionRow(L("Conectar"), g->state() != DriveSync::Unavailable,
-                      [this] { emit googleConnectRequested(); });
+                      [this](QWidget *) { emit googleConnectRequested(); });
     } else if (id == "webdav") {
         const WebDavBackend *w = m_sync->webdav();
         auto *srvLabel = new QLabel(L("Servidor"));
@@ -909,7 +909,7 @@ void SettingsView::addProvider(const QString &id, const QString &icon, const QSt
         path->setToolTip(f->path());
         col->addWidget(path);
         actionRow(f->path().isEmpty() ? L("Elegir…") : L("Cambiar…"), true,
-                  [this] { emit folderChooseRequested(); });
+                  [this](QWidget *) { emit folderChooseRequested(); });
     }
 
     if (id.isEmpty()) return;
@@ -940,6 +940,12 @@ void SettingsView::addCalendar() {
     addToggle(L("Sincronizar el planificador"),
               L("Eventos y tareas, en los dos sentidos"), cal->enabled(),
               [this](bool on) { emit calendarToggled(on); });
+    // One account for Drive and Calendar: reachable here whatever the notes sync
+    // with, and with the planner's sync off too.
+    if (g->connected())
+        addAction(L("Cuenta de Google"), g->account().isEmpty() ? L("Conectado") : g->account(),
+                  L("Desconectar"), true,
+                  [this](QWidget *anchor) { emit googleDisconnectRequested(anchor); });
     if (!cal->enabled()) return;
 
     if (!g->connected()) {

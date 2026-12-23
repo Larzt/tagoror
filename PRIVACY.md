@@ -105,13 +105,13 @@ Esto vale para Drive y para Calendar, que usan la misma conexión:
   publicidad, y solo van a los destinos de sincronización que tú elijas.
 
 Puedes **retirar el permiso** en cualquier momento desde *Ajustes → Sincronización → Google
-Drive → Desconectar*, que pide a Google que lo revoque y borra la credencial local, o desde
-[myaccount.google.com/permissions](https://myaccount.google.com/permissions). Si solo usas
-Calendar, hazlo desde esa página: elegir Google Drive en los ajustes empezaría a sincronizar
-ahí tus datos.
+Drive → Desconectar* o, sin necesidad de sincronizar con Drive, desde *Ajustes →
+Sincronización → Google Calendar → Cuenta de Google → Desconectar*. Las dos opciones piden a
+Google que lo revoque y borran la credencial local. También puedes hacerlo desde
+[myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 
 Google concede el permiso a Tagoror en conjunto, no a cada dispositivo. Por eso, retirarlo por
-cualquiera de las dos vías **puede desconectar también tus demás ordenadores y la web del
+cualquiera de estas vías **puede desconectar también tus demás ordenadores y la web del
 móvil**. Los ficheros ya subidos a Drive y los eventos de Google Calendar siguen ahí hasta que
 tú los borres.
 
@@ -321,12 +321,13 @@ This applies to both Drive and Calendar, which share the same connection:
   goes only to the sync destinations you choose.
 
 You can **withdraw the permission** at any time from *Settings → Sync → Google Drive →
-Disconnect*, which asks Google to revoke it and deletes the local credential, or from
-[myaccount.google.com/permissions](https://myaccount.google.com/permissions). If you only use
-Calendar, use that page: choosing Google Drive in settings would start syncing your data there.
+Disconnect* or, without having to sync with Drive, from *Settings → Sync → Google Calendar →
+Google account → Disconnect*. Both ask Google to revoke it and delete the local credential.
+You can also do it from
+[myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 
-Google grants the permission to Tagoror as a whole, not to each device. Withdrawing it either
-way **may therefore also disconnect your other computers and the web app for the phone**. Files
+Google grants the permission to Tagoror as a whole, not to each device. Withdrawing it any
+of these ways **may therefore also disconnect your other computers and the web app for the phone**. Files
 already uploaded to Drive and events in Google Calendar stay there until you delete them.
 
 ## WebDAV and Nextcloud

@@ -481,7 +481,9 @@
 - The connection belongs to the computer, not to the notes: it is kept in the
   app's settings, not in `notes.json`, so it does not travel to a USB stick or
   into the backups. **Disconnect** or **Forget** removes it; your notes stay on
-  the computer and on the server. Local backups are not synced.
+  the computer and on the server. Local backups are not synced. Google's
+  **Disconnect** is also under *Google Calendar*, so you do not need to choose
+  Drive to use it; it disconnects Drive and Calendar at once.
 - If you used Drive sync before 1.0, it keeps working as it was: nothing to set
   up again.
 - Keep the clocks of your computers right (they normally are): "newer" is

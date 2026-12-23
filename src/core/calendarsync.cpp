@@ -10,6 +10,7 @@
 #include <QNetworkReply>
 #include <QSettings>
 #include <QTimeZone>
+#include <QTimer>
 #include <QUrl>
 
 namespace {
@@ -210,6 +211,12 @@ void CalendarSync::forget() {
     m_followedAt.clear();
     m_error.clear();
     emit changed();
+    // Whoever ran the pass carries on without it: the notes may sync somewhere
+    // else, and would wait forever. Once the account is fully forgotten.
+    if (auto done = std::move(m_done)) {
+        m_done = nullptr;
+        QTimer::singleShot(0, this, done);
+    }
 }
 
 void CalendarSync::setEnabled(bool on) {
