@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Desktop } from './desktop.testing';
+import { Desktop, WORDS } from './desktop.testing';
 import {
   addItem, areaField, createNote, deleteElement, deleteNote, type Draft, draftOf, draftPatch, dueFields, patchElement, patchNote, putOf, removeItem, setItem,
 } from './edit';
@@ -161,14 +161,18 @@ describe('qué cambios se guardan', () => {
     const ok = put('a', 50);
     const older = put('b', 50);
     const gone = put('c', 50);
-    const root = drive([{ id: 'a', updated: 50 }, { id: 'b', updated: 51 }], { deleted: { 'n:c': 50 } });
+    const root = drive([{ id: 'a', title: 'móvil 50', updated: 50 }, { id: 'b', updated: 51 }], { deleted: { 'n:c': 50 } });
     const out = settle(asMap(ok, older, gone), [ok, older, gone], root, 80);
-    expect(out).toEqual({ ops: asMap({ ...ok, sent: 80 }), arrived: [{ ...ok, sent: 80 }], dropped: [older, gone] });
+    expect(out).toEqual({ ops: asMap({ ...ok, sent: 80 }), arrived: [{ ...ok, sent: 80 }], dropped: [older, gone], losses: expect.any(Array) as unknown });
+    expect(out.losses.map((l) => [l.key, l.kind, l.element, l.winner])).toEqual([
+      ['n:b', 'mine', (older as merge.Put).element, { id: 'b', updated: 51 }],
+      ['n:c', 'mine', (gone as merge.Put).element, null],
+    ]);
   });
   it('no marca lo que se volvió a cambiar durante la subida', () => {
     const newer = put('a', 70);
     const out = settle(asMap(newer), [put('a', 50)], drive([{ id: 'a', updated: 50 }]), 80);
-    expect(out).toEqual({ ops: asMap(newer), arrived: [], dropped: [] });
+    expect(out).toEqual({ ops: asMap(newer), arrived: [], dropped: [], losses: [] });
   });
 });
 
@@ -240,7 +244,7 @@ describe('varios archivos', () => {
     [COLLECTIONS]: { collections: [], items: [{ id: 'x', updated: 10 }] },
   };
   const change = (key: string, updated: number): Op => ({
-    key, kind: 'put', updated, element: { id: key.slice(2), updated }, sent: 0,
+    key, kind: 'put', updated, element: { id: key.slice(2), updated, title: 'T', task: 'T' }, sent: 0,
   });
   const kill = (key: string, updated: number): Op => ({ key, kind: 'del', updated, sent: 0 });
 
@@ -248,7 +252,7 @@ describe('varios archivos', () => {
     const out = merge.applyOps(world, [change('s:x', 20)]);
     expect(out[NOTES]).toBe(world[NOTES]);
     expect(out[COLLECTIONS]).toBe(world[COLLECTIONS]);
-    expect(out[TRACKING]).toEqual({ ...world[TRACKING], sessions: [{ id: 'x', updated: 20, futuro: 1 }] });
+    expect(out[TRACKING]).toEqual({ ...world[TRACKING], sessions: [{ id: 'x', updated: 20, title: 'T', task: 'T', futuro: 1 }] });
   });
   it('lo nuevo va al final y no cuenta como un cambio de orden', () => {
     const out = merge.applyOps(world, [change('i:y', 20)]);
@@ -310,6 +314,9 @@ describe('dos ordenadores y un móvil a la vez', () => {
   it('acaban iguales, sin perder el último cambio de nada y sin bucles', async () => {
     const crossed = { pull: 0, stat: 0, write: 0, confirm: 0, read: 0, mitad: 0 };
     let unconfirmed = 0;
+    let rung = 0;
+    let rungOver = 0;
+    let saved = 0;
     for (let seed = FIRST; seed < FIRST + SEQUENCES; ++seed) {
       const rnd = random(seed);
       const files = new Desktop().files();
@@ -323,21 +330,67 @@ describe('dos ordenadores y un móvil a la vez', () => {
       let now = 1000;
       let calm = false;
       const last = new Map<string, string | null>(); // the newest word on each thing
+      const said = new Set<string>(); // the phone's
+      const owed = new Set<string>(); // the phone's, replaced by somebody who had not seen it
+      const kept = new Set<unknown>();
+      const keep = (losses: merge.Loss[]) => {
+        for (const { element } of losses) for (const f of ['title', 'task']) kept.add(element?.[f]);
+        saved += losses.length;
+      };
+      const byPhone = new Set<string>(); // whose last word is the phone's
+      const over = (key: string, saw: unknown) => {
+        byPhone.delete(key);
+        const was = last.get(key);
+        if (was && said.has(was) && saw !== was) owed.add(was);
+      };
       const pick = (list: Json[]) => list[rnd(list.length)];
 
       const others = () => {
-        now += 1 + rnd(5);
+        now += 10 * (1 + rnd(5)); // two stamps in the same instant are not this test's matter
         const title = `v${now}`;
         const pc = pcs[rnd(2)]!;
         const [kind] = PLACES[rnd(3)]!;
         const n = pick(pc.lists[kind]);
         const key = `${kind}:${String(n?.id)}`;
-        switch (rnd(12)) {
-          case 0: pc.create(`p${now}`, title, now, kind); last.set(`${kind}:p${now}`, title); break;
-          case 1: if (n) { pc.edit(String(n.id), title, now, kind); last.set(key, title); } break;
-          case 2: if (n) { pc.remove(String(n.id), now, kind); last.set(key, null); } break;
+        const word = n?.[WORDS[kind]];
+        switch (rnd(16)) {
+          case 0:
+            pc.create(`p${now}`, title, now, kind);
+            if (kind === 'n' && rnd(3)) pc.schedule(`p${now}`, now - rnd(3), rnd(2) ? 'weekly' : 'once', now);
+            last.set(`${kind}:p${now}`, title); break;
+          case 1: if (n) { over(key, word); pc.edit(String(n.id), title, now, kind); last.set(key, title); } break;
+          case 2: if (n) { over(key, word); pc.remove(String(n.id), now, kind); last.set(key, null); } break;
           case 3: if (pc.notes.length > 1) pc.reorder(now); break;
           case 4: phoneEdits(title); break;
+          case 5: {
+            // A date, in the past so that it rings at once.
+            if (!n || kind !== 'n') break;
+            over(key, word);
+            pc.edit(String(n.id), title, now);
+            pc.schedule(String(n.id), now - rnd(3), rnd(2) ? 'weekly' : 'once', now);
+            last.set(key, title);
+            break;
+          }
+          case 6: case 7: case 8: {
+            // Stopped on a computer that may not know the last word yet. Between two
+            // computers that loses it, and the phone can do nothing: not that case. Nor when
+            // it was already stopped in what the phone's was made on: see conflict.test.ts.
+            const rings = pc.notes.filter((v) => {
+              const k = `n:${String(v.id)}`;
+              const bases = ops.get(k)?.bases?.filter((b) => b.element.title === v.title) ?? [];
+              return (
+                last.get(k) === v.title ||
+                (byPhone.has(k) && bases.length > 0 &&
+                  bases.every(({ element: b }) => !b.fired && b.dueAtMs === v.dueAtMs))
+              );
+            });
+            const v = rings.find((r) => last.get(`n:${String(r.id)}`) !== r.title) ?? pick(rings);
+            if (v && pc.silence(String(v.id), now)) {
+              ++rung;
+              if (last.get(`n:${String(v.id)}`) !== v.title) ++rungOver;
+            }
+            break;
+          }
           default: for (let i = 1 + rnd(4); i > 0; --i) pc.step(files);
         }
       };
@@ -347,10 +400,16 @@ describe('dos ordenadores y un móvil a la vez', () => {
         const old = rnd(3) ? pick(shown[name]![list] as Json[]) : undefined;
         const kill = !!old && rnd(3) === 0;
         const op = !old
-          ? putOf(kind, { id: `m${now}`, title, updated: now })
-          : kill ? deleteElement(kind, old, now) : patchElement(kind, old, { title }, now)!;
+          ? putOf(kind, { id: `m${now}`, [WORDS[kind]]: title, updated: now })
+          : kill ? deleteElement(kind, old, now, ops.get(`${kind}:${String(old.id)}`))
+            : patchElement(kind, old, { [WORDS[kind]]: title }, now, ops.get(`${kind}:${String(old.id)}`))!;
+        const previous = ops.get(op.key);
+        if (previous) keep(merge.lossesOf(worldOf(read), previous, now));
         ops.set(op.key, op);
+        if (old) owed.delete(String(old[WORDS[kind]])); // its own user went on from there
+        said.add(title);
         last.set(op.key, kill ? null : title);
+        byPhone.add(op.key);
       };
       const crossing = (step: keyof typeof crossed) => {
         const was = JSON.stringify(files);
@@ -399,14 +458,17 @@ describe('dos ordenadores y un móvil a la vez', () => {
         told = { ...worldOf(read) };
         const { batch } = merge.reopen(worldOf(read), [...ops.values()], now, Infinity);
         ops = new Map(batch.map((op) => [op.key, op]));
-        const out = await pushChanges(fake, there, read, batch, async () => {});
+        const out = await pushChanges(fake, there, read, batch, async () => {}, {
+          writing: async (about) => void (ops = merge.noteWritten(ops, about)),
+        });
         read = out.files;
         if (batch.length && out.confirmed.size < 3 && PLACES.some(([, n]) => patched && !out.confirmed.has(n)))
           ++unconfirmed;
-        const done = merge.settle(ops, batch, worldOf(read), out.confirmed, now);
+        const done = merge.settle(ops, out.batch, worldOf(read), out.confirmed, now);
         ops = new Map(
           merge.reopen(worldOf(read), [...done.ops.values()], now, Infinity).batch.map((op) => [op.key, op]),
         );
+        keep(done.losses);
         for (const op of done.arrived)
           expect(merge.applyOps(told, [op]) === told, `semilla ${seed}: ${op.key} marcado sin estar`).toBe(true);
         return patched > 0;
@@ -428,17 +490,19 @@ describe('dos ordenadores y un móvil a la vez', () => {
       for (const [kind, name, list] of PLACES) {
         const final = look(name).root[list] as Json[];
         const wanted = [...last].filter(([k, t]) => t !== null && k.startsWith(kind)).sort();
-        const got = final.map((n) => [`${kind}:${String(n.id)}`, n.title]).sort();
+        const got = final.map((n) => [`${kind}:${String(n.id)}`, n[WORDS[kind]]]).sort();
         expect(got, `semilla ${seed}`).toEqual(wanted);
         for (const pc of pcs)
           expect(
             (JSON.parse(pc.payload(name)) as Json)[list], `semilla ${seed}`,
           ).toEqual(final);
       }
+      for (const word of owed) expect(kept.has(word), `semilla ${seed}: ${word} perdido sin avisar`).toBe(true);
       expect([...ops.values()].every((op) => op.sent > 0), `semilla ${seed}`).toBe(true);
     }
     // The crossings this is about did happen, many times.
-    console.log(`${SEQUENCES} secuencias; cruces: ${JSON.stringify(crossed)}; sin confirmar: ${unconfirmed}`);
+    console.log(`${SEQUENCES} secuencias; cruces: ${JSON.stringify(crossed)}; sin confirmar: ${unconfirmed}; avisos detenidos: ${rung}, ${rungOver} sobre algo cambiado; versiones guardadas: ${saved}`);
     if (SEQUENCES >= 5000) for (const n of Object.values(crossed)) expect(n).toBeGreaterThan(500);
+    if (SEQUENCES >= 5000) expect(Math.min(rungOver, saved)).toBeGreaterThan(500);
   }, 600_000);
 });

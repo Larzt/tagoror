@@ -9,6 +9,7 @@ import AvisoSesion from '../ui/AvisoSesion.vue';
 import Icono, { type NombreIcono } from '../ui/Icono.vue';
 import { enlace } from '../ui/ruta';
 import { ahora, hoy } from '../ui/tiempo';
+import Revisar from './Revisar.vue';
 
 const props = defineProps<{ pagina: string }>();
 const TITLES: Record<string, string> = {
@@ -16,14 +17,12 @@ const TITLES: Record<string, string> = {
   cumples: 'Cumpleaños',
   sincronizacion: 'Sincronización',
   avisos: 'Avisos',
+  revisar: 'Cambios por revisar',
 };
 const datos = useDatos();
 const confirmando = ref(false);
 /// The mode waiting for a yes.
 const activando = ref<Modo | null>(null);
-const cambios = computed(() =>
-  datos.pendientes === 1 ? '1 cambio sin subir' : `${datos.pendientes} cambios sin subir`,
-);
 const MODOS: { id: Modo; nombre: string; detalle: string }[] = [
   { id: 'lectura', nombre: 'Solo leer', detalle: 'No se escribe nada en Drive.' },
   {
@@ -40,13 +39,13 @@ const MODOS: { id: Modo; nombre: string; detalle: string }[] = [
 function elegir(modo: Modo) {
   activando.value = null;
   if (modo === datos.modo) return;
-  if (modo === 'real' || datos.pendientes) activando.value = modo;
+  if (modo === 'real' || datos.porPerder) activando.value = modo;
   else void datos.cambiarModo(modo, 0);
 }
 function activar() {
   const modo = activando.value;
   activando.value = null;
-  if (modo) void datos.cambiarModo(modo, datos.pendientes);
+  if (modo) void datos.cambiarModo(modo, datos.porPerder);
 }
 const titulo = computed(() => TITLES[props.pagina]);
 const proximos = computed(() => upcoming(datos.cumples, hoy.value));
@@ -139,6 +138,8 @@ async function olvidar() {
         <p v-if="!proximos.length" class="vacio">No hay cumpleaños.</p>
       </template>
 
+      <Revisar v-else-if="pagina === 'revisar'" />
+
       <template v-else-if="pagina === 'sincronizacion'">
         <AvisoSesion />
         <dl class="tarjeta">
@@ -169,9 +170,9 @@ async function olvidar() {
         </div>
         <p v-if="!datos.conectado" class="pie">Conecta con Drive para cambiarlo.</p>
         <section v-if="activando" class="tarjeta">
-          <p v-if="datos.pendientes" class="texto aviso">
-            Hay {{ cambios }}. Si cambias de modo ahora, se {{ datos.pendientes === 1 ? 'perderá' : 'perderán' }}.
-            Para conservarlos, cancela y pulsa «Sincronizar ahora».
+          <p v-if="datos.porPerder" class="texto aviso">
+            Hay {{ datos.resumenPorPerder }}. Si cambias de modo ahora, se {{ datos.porPerder === 1 ? 'perderá' : 'perderán' }}.
+            Para conservarlos, cancela y {{ datos.pendientes ? 'pulsa «Sincronizar ahora»' : 'revísalos' }}.
           </p>
           <p v-if="activando === 'real'" class="texto">
             A partir de ahora, lo que cambies aquí cambia también en el ordenador.
@@ -179,8 +180,8 @@ async function olvidar() {
           </p>
           <div class="botones">
             <button class="secundario" @click="activando = null">Cancelar</button>
-            <button class="secundario" :class="{ peligro: datos.pendientes }" @click="activar">
-              {{ datos.pendientes ? 'Perderlos y cambiar' : activando === 'real' ? 'Activar' : 'Cambiar' }}
+            <button class="secundario" :class="{ peligro: datos.porPerder }" @click="activar">
+              {{ datos.porPerder ? 'Perderlos y cambiar' : activando === 'real' ? 'Activar' : 'Cambiar' }}
             </button>
           </div>
         </section>
@@ -194,12 +195,12 @@ async function olvidar() {
         <section v-else class="tarjeta">
           <p class="texto">
             Se borra la copia de este móvil. En Drive y en el ordenador no cambia nada.
-            <strong v-if="datos.pendientes" class="aviso">Hay {{ cambios }}: se {{ datos.pendientes === 1 ? 'perderá' : 'perderán' }}.</strong>
+            <strong v-if="datos.porPerder" class="aviso">Hay {{ datos.resumenPorPerder }}: se {{ datos.porPerder === 1 ? 'perderá' : 'perderán' }}.</strong>
           </p>
           <div class="botones">
             <button class="secundario" @click="confirmando = false">Cancelar</button>
             <button class="secundario peligro" @click="olvidar">
-              {{ datos.pendientes ? 'Perderlos y quitar' : 'Quitar' }}
+              {{ datos.porPerder ? 'Perderlos y quitar' : 'Quitar' }}
             </button>
           </div>
         </section>

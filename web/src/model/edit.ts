@@ -1,6 +1,7 @@
 import { dateOf, dayOf, timeLabel } from './dates';
 import { type Json, num, objects, str } from './json';
-import { type Del, keyFor, type Prefix, type Put, sameContent } from './merge';
+import { basesFor } from './conflict';
+import { type Del, keyFor, type Op, type Prefix, type Put, sameContent } from './merge';
 import type { NoteType } from './notes';
 
 /// Changes to a note, or to anything else, as entries for merge.ts. They work on the
@@ -10,30 +11,45 @@ import type { NoteType } from './notes';
 /// an edit made on top of it would lose to it.
 const stamp = (note: Json, now: number): number => Math.max(now, num(note.updated) + 1);
 
-/// `undefined` takes a field out. Null if nothing really changes.
-export function patchElement(prefix: Prefix, old: Json, patch: Json, now: number): Put | null {
+/// `undefined` takes a field out. Null if nothing really changes. `last` is the change
+/// made here before this one, if there is.
+export function patchElement(
+  prefix: Prefix,
+  old: Json,
+  patch: Json,
+  now: number,
+  last?: Op,
+): Put | null {
   const element: Json = { ...old, ...patch };
   for (const [k, v] of Object.entries(patch)) if (v === undefined) delete element[k];
   if (sameContent(element, old)) return null;
   element.updated = stamp(old, now);
-  return putOf(prefix, element);
+  return {
+    ...putOf(prefix, element),
+    bases: basesFor(old, last),
+    ...(last?.kind === 'put' && last.written && { written: last.written }),
+  };
 }
 
+/// Something new.
 export const putOf = (prefix: Prefix, element: Json): Put => ({
   key: keyFor(prefix, str(element.id)),
   kind: 'put',
   updated: num(element.updated),
   element,
   sent: 0,
+  bases: [],
 });
-export const deleteElement = (prefix: Prefix, old: Json, now: number): Del => ({
+export const deleteElement = (prefix: Prefix, old: Json, now: number, last?: Op): Del => ({
   key: keyFor(prefix, str(old.id)),
   kind: 'del',
   updated: Math.max(now, num(old.updated)),
   sent: 0,
+  bases: basesFor(old, last),
 });
-export const patchNote = (note: Json, patch: Json, now: number) => patchElement('n', note, patch, now);
-export const deleteNote = (note: Json, now: number) => deleteElement('n', note, now);
+export const patchNote = (note: Json, patch: Json, now: number, last?: Op) =>
+  patchElement('n', note, patch, now, last);
+export const deleteNote = (note: Json, now: number, last?: Op) => deleteElement('n', note, now, last);
 
 export interface NewNote {
   type: Exclude<NoteType, 'voice'>;
@@ -143,7 +159,8 @@ export function draftPatch(base: Json, draft: Draft): Json {
     ...(draft.body !== was.body ? { body: draft.body } : {}),
     ...(draft.area !== was.area ? areaField(draft.area) : {}),
     ...(draft.due !== was.due || (draft.due && draft.repeat !== was.repeat)
-      ? dueFields(fromLocalTime(draft.due), draft.repeat)
+      ? // The field has no seconds: a date that was not touched keeps them.
+        dueFields(draft.due === was.due ? num(base.dueAtMs) : fromLocalTime(draft.due), draft.repeat)
       : {}),
     ...(sameContent(items, was.items.map(({ raw, text, done }) => ({ ...raw, text, done })))
       ? {}

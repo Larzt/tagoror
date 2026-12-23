@@ -1,4 +1,17 @@
+import {
+  type Base,
+  basesFor,
+  changed,
+  type Fate,
+  fateOf,
+  type Loss,
+  sameContent,
+  whole,
+  type Written,
+} from './conflict';
 import { isObject, type Json, num, str } from './json';
+
+export { type Loss, sameContent };
 
 /// Merging this phone's changes with the files in Drive. Pure: no network, no clock
 /// and no interface.
@@ -9,7 +22,8 @@ import { isObject, type Json, num, str } from './json';
 /// by field, known or not, so the two can never upload to each other in a loop.
 ///
 /// The winner is the desktop's: the greater `updated`; a deletion beats an edit of
-/// the same instant or before, and loses to a later one.
+/// the same instant or before, and loses to a later one. Except that what the desktop
+/// stamps on its own does not beat anybody's change: see conflict.ts.
 ///
 /// Every deletion, of whatever file, leaves its mark in notes.json. So the files are
 /// looked at together: deleting a session changes two of them.
@@ -55,6 +69,9 @@ const KINDS: Record<string, Kind> = {
     ]),
   },
 };
+export const KNOWN: Record<string, ReadonlySet<string>> = Object.fromEntries(
+  Object.entries(KINDS).map(([prefix, { known }]) => [prefix, known]),
+);
 export type Prefix = 'n' | 's' | 'i';
 const kindOf = (key: string): Kind | undefined => KINDS[key.slice(0, key.indexOf(':'))];
 
@@ -66,12 +83,16 @@ export interface Put {
   element: Json;
   /// When it reached Drive; 0 while it has not.
   sent: number;
+  /// What it was made on, and what it was uploaded as: see conflict.ts.
+  bases?: Base[];
+  written?: Written;
 }
 export interface Del {
   key: string;
   kind: 'del';
   updated: number;
   sent: number;
+  bases?: Base[];
 }
 export type Op = Put | Del;
 
@@ -98,15 +119,26 @@ export function filesOf(op: Op): string[] {
   if (!file) return [];
   return op.kind === 'del' && file !== NOTES ? [NOTES, file] : [file];
 }
-/// Whether notes.json already carries the mark of this deletion.
+/// Whether notes.json already carries the mark of this deletion, for the version there is.
 export const isMarked = (world: World, op: Del): boolean =>
-  (tombstone(tombstones(world), op.key) ?? 0) >= op.updated;
+  (tombstone(tombstones(world), op.key) ?? 0) >=
+  Math.max(op.updated, updatedOf(elementOf(world, op.key)));
 
-/// Whether what Drive has already beats a change made here.
-function beaten(op: Op, there: unknown, tomb: number | undefined): boolean {
-  if (there !== undefined && updatedOf(there) > op.updated) return true;
-  return op.kind === 'put' && tomb !== undefined && tomb >= op.updated;
-}
+const elementOf = (world: World, key: string): Json | undefined => {
+  const kind = kindOf(key);
+  const root = kind && world[kind.file];
+  const found = root && listOf(root, kind.list).find((v) => idOf(v) === idIn(key));
+  return isObject(found) ? found : undefined;
+};
+const fate = (op: Op, there: Json | undefined, tomb: number | undefined): Fate =>
+  fateOf(
+    { ...op, element: op.kind === 'put' ? op.element : null },
+    there,
+    tomb,
+    kindOf(op.key)!.known,
+  );
+const fateIn = (world: World, op: Op): Fate =>
+  fate(op, elementOf(world, op.key), tombstone(tombstones(world), op.key));
 
 /// Drive's files with these changes on them. `world` is not modified, and a file with
 /// nothing to change comes back as the same object.
@@ -125,25 +157,24 @@ export function applyOps(world: World, ops: Iterable<Op>): World {
     const at = list.findIndex((v) => idOf(v) === id);
     const there = at < 0 ? undefined : list[at];
     const tomb = tombstone(deleted, op.key);
-    if (beaten(op, there, tomb)) continue;
+    const to = fate(op, isObject(there) ? there : undefined, tomb);
+    if (to.kind !== 'write') continue;
 
-    if (op.kind === 'del') {
+    if (!to.element) {
       if (at >= 0) lists.set(kind, list.filter((v) => idOf(v) !== id));
-      if (tomb === undefined || tomb < op.updated) {
-        deleted = { ...deleted, [op.key]: op.updated };
+      if (tomb === undefined || tomb < to.updated) {
+        deleted = { ...deleted, [op.key]: to.updated };
         marked = true;
       }
       continue;
     }
-    // The same instant is the same edit: Drive's copy stays, even if the desktop
-    // wrote it without the fields it does not know.
-    if (there !== undefined && updatedOf(there) === op.updated) continue;
+    const element = { ...to.element, updated: to.updated };
     if (there === undefined && kind.file === NOTES) {
-      added.push(op);
+      added.push({ ...op, kind: 'put', element });
     } else {
       const next = [...list];
-      if (there === undefined) next.push(op.element);
-      else next[at] = { ...unknownOf(there as Json, kind), ...op.element };
+      if (there === undefined) next.push(element);
+      else next[at] = element;
       lists.set(kind, next);
     }
     // In another file the old mark stays: it loses to the element, and the desktop
@@ -170,6 +201,26 @@ export function applyOps(world: World, ops: Iterable<Op>): World {
   return out;
 }
 
+/// These changes, remembering what they are about to be written as in one file. Only those
+/// that say something new.
+export const aboutToWrite = (world: World, ops: Op[], file: string): Put[] =>
+  ops.flatMap((op) => {
+    if (op.kind !== 'put' || kindOf(op.key)?.file !== file) return [];
+    const to = fateIn(world, op);
+    if (to.kind !== 'write' || !to.element || to.updated === op.written?.updated) return [];
+    return [{ ...op, written: { element: to.element, updated: to.updated } }];
+  });
+/// The changes on the phone with that noted, also on those changed again meanwhile.
+export function noteWritten(ops: ReadonlyMap<string, Op>, about: Put[]): Map<string, Op> {
+  const next = new Map(ops);
+  for (const op of about) {
+    const now = next.get(op.key);
+    if (now?.kind !== 'put') continue;
+    next.set(op.key, now.updated === op.updated ? op : { ...now, written: op.written });
+  }
+  return next;
+}
+
 /// Without what is marked as deleted and is still in its file: the two files are
 /// uploaded one after the other, by the computers too.
 export function alive(world: World): World {
@@ -186,10 +237,6 @@ export function alive(world: World): World {
   }
   return out;
 }
-
-/// Fields a newer Tagoror gave the element while it was being edited here.
-const unknownOf = (element: Json, kind: Kind): Json =>
-  Object.fromEntries(Object.entries(element).filter(([k]) => !kind.known.has(k)));
 
 /// The changes to upload, before each pass. All of them, even those Drive already has
 /// something newer for: that newer thing may be gone by the time of uploading.
@@ -221,37 +268,94 @@ export function settle(
   world: World,
   confirmed: ReadonlySet<string>,
   now: number,
-): { ops: Map<string, Op>; arrived: Op[]; dropped: Op[] } {
-  const deleted = tombstones(world);
-  const lost = (op: Op) => {
-    const { file, list } = kindOf(op.key)!;
-    const there = listOf(world[file]!, list).find((v) => idOf(v) === idIn(op.key));
-    return beaten(op, there, tombstone(deleted, op.key));
-  };
+): { ops: Map<string, Op>; arrived: Op[]; dropped: Op[]; losses: Loss[] } {
   const settled = batch.filter((op) => {
     const files = filesOf(op);
     return ops.get(op.key) === op && files.length > 0 && files.every((f) => confirmed.has(f));
   });
-  const dropped = settled.filter(lost);
-  const arrived = settled
-    .filter((op) => !lost(op) && applyOps(world, [op]) === world)
-    .map((op) => (op.sent ? op : { ...op, sent: now }));
+  const dropped: Op[] = [];
+  const arrived: Op[] = [];
+  const losses: Loss[] = [];
+  for (const op of settled) {
+    const to = fateIn(world, op);
+    if (to.kind === 'lost') {
+      dropped.push(op);
+      losses.push(...lossesOf(world, op, now));
+    } else if (to.kind === 'here') {
+      arrived.push(op.sent ? op : arrive(op, now));
+    }
+  }
   const next = new Map(ops);
   for (const op of dropped) next.delete(op.key);
   for (const op of arrived) next.set(op.key, op);
-  return { ops: next, arrived, dropped };
+  return { ops: next, arrived, dropped, losses };
+}
+const arrive = (op: Op, now: number): Op => ({
+  ...op,
+  sent: now,
+  ...(op.bases && { bases: op.bases.map((b) => (b.until ? b : { ...b, until: now })) }),
+});
+
+/// What is lost if this change is forgotten now: also when another one, made on top of
+/// what Drive has, takes its place before the upload ends.
+export function lossesOf(world: World, op: Op, now: number): Loss[] {
+  const to = kindOf(op.key) ? fateIn(world, op) : undefined;
+  if (to?.kind !== 'lost' || to.quiet) return [];
+  const winner = elementOf(world, op.key) ?? null;
+  return [{
+    id: `${op.key} ${op.updated}`,
+    key: op.key,
+    at: now,
+    kind: op.kind === 'put' ? 'mine' : 'kept',
+    element: op.kind === 'put' ? op.element : null,
+    winner,
+  }];
+}
+/// What somebody had really changed in Drive and goes away when these are written.
+export const replaced = (world: World, ops: Iterable<Op>, now: number): Loss[] =>
+  [...ops].flatMap((op) => {
+    const to = kindOf(op.key) ? fateIn(world, op) : undefined;
+    if (to?.kind !== 'write' || !to.over) return [];
+    const id = `${op.key} ${updatedOf(to.over)}`;
+    return [{ id, key: op.key, at: now, kind: 'theirs', element: to.over, winner: to.element }];
+  });
+
+/// Changes made by the version that did not keep what they were made on. What was read last
+/// is still on the phone, and they were made on top of it. If it was read after the change,
+/// it may be somebody else's: what it replaces is kept.
+export function adoptBases(ops: Op[], world: World, readAt: number): Op[] {
+  return ops.map((op) => {
+    if (op.bases || op.sent) return op;
+    if (!kindOf(op.key) || !world[kindOf(op.key)!.file]) return op;
+    const there = elementOf(world, op.key);
+    const unsure = readAt > op.updated && { unsure: true as const };
+    if (there)
+      return updatedOf(there) < op.updated ? { ...op, bases: [{ element: there, ...unsure }] } : op;
+    const gone = tombstone(tombstones(world), op.key) !== undefined;
+    return op.kind === 'put' && !gone && !unsure ? { ...op, bases: [] } : op;
+  });
 }
 
-/// The same content, whatever the order of the keys: Qt and JavaScript write the
-/// same JSON with different bytes.
-export function sameContent(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (Array.isArray(a))
-    return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameContent(v, b[i]));
-  if (!isObject(a) || !isObject(b)) return false;
-  const keys = Object.keys(a);
-  return (
-    keys.length === Object.keys(b).length &&
-    keys.every((k) => Object.hasOwn(b, k) && sameContent(a[k], b[k]))
-  );
+/// The version that lost, over what there is now. Null if it says nothing new.
+export function recover(loss: Loss, world: World, now: number, last?: Op): Op | null {
+  const there = elementOf(world, loss.key);
+  const { file, known } = kindOf(loss.key)!;
+  if (!world[file]) return null;
+  const mark = tombstone(tombstones(world), loss.key) ?? 0;
+  const updated = Math.max(now, updatedOf(there) + 1, mark + 1);
+  const common = { key: loss.key, updated, sent: 0, bases: there ? basesFor(there, last) : [] };
+  if (!loss.element) return there ? { ...common, kind: 'del' } : null;
+  if (there && !changed(loss.element, there, known).length) return null;
+  const element: Json = { ...(there ? whole(there, loss.element, known) : loss.element), updated };
+  // Its date may be another one: it rings if it is still to come.
+  if (there && changed(loss.element, there, known).includes('dueAtMs')) element.fired = false;
+  return { ...common, kind: 'put', element };
+}
+/// What a form opened on `base` is about to replace without its user having seen it:
+/// `now` was changed meanwhile, in the same fields.
+export function unseen(key: string, base: Json, now: Json, patch: Json, at: number): Loss[] {
+  const fields = changed(base, now, kindOf(key)!.known);
+  if (!fields.some((f) => f in patch && !sameContent(patch[f], now[f]))) return [];
+  const winner = { ...now, ...patch };
+  return [{ id: `${key} ${updatedOf(now)}`, key, at, kind: 'theirs', element: now, winner }];
 }

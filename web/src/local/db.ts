@@ -1,5 +1,5 @@
 import type { Cached } from '../google/pull';
-import type { Op } from '../model/merge';
+import type { Loss, Op } from '../model/merge';
 
 /// What was read last, to open the app without a connection, and the changes made
 /// here that Drive does not have yet. Drive is the good copy: iOS may delete this
@@ -26,11 +26,11 @@ export interface CachedImage {
 }
 
 const NAME = 'tagoror';
-/// 3: changes to more than notes. The stores are the same, but a page still running
-/// the previous version would take those for notes, so it must not open this.
-const VERSION = 3;
+/// 3: changes to more than notes. 4: the versions that lost. A page still running the
+/// previous version would drop them without a word, so it must not open this.
+const VERSION = 4;
 const BLOCKED_MS = 3000;
-const STORES = ['files', 'images', 'meta', 'ops'];
+const STORES = ['files', 'images', 'meta', 'ops', 'losses'];
 
 const done = (tx: IDBTransaction) =>
   new Promise<void>((resolve, reject) => {
@@ -55,6 +55,7 @@ function open(): Promise<IDBDatabase> {
         base.createObjectStore('meta');
       }
       if (!base.objectStoreNames.contains('ops')) base.createObjectStore('ops', { keyPath: 'key' });
+      if (!base.objectStoreNames.contains('losses')) base.createObjectStore('losses', { keyPath: 'id' });
     };
     request.onsuccess = () => {
       // iOS closes it behind the app's back after a while in the background.
@@ -87,14 +88,16 @@ export async function load(): Promise<{
   files: Cached[];
   meta: Meta | undefined;
   ops: Op[];
+  losses: Loss[];
 }> {
-  const tx = (await open()).transaction(['files', 'meta', 'ops']);
-  const [files, meta, ops] = await Promise.all([
+  const tx = (await open()).transaction(['files', 'meta', 'ops', 'losses']);
+  const [files, meta, ops, losses] = await Promise.all([
     result(tx.objectStore('files').getAll() as IDBRequest<Cached[]>),
     result(tx.objectStore('meta').get('meta') as IDBRequest<Meta | undefined>),
     result(tx.objectStore('ops').getAll() as IDBRequest<Op[]>),
+    result(tx.objectStore('losses').getAll() as IDBRequest<Loss[]>),
   ]);
-  return { files, meta, ops };
+  return { files, meta, ops, losses };
 }
 
 /// All or nothing. `replace` first empties what belonged to another account or
@@ -107,15 +110,23 @@ export async function save(files: Cached[], meta: Meta, replace: boolean): Promi
   await done(tx);
 }
 
-/// `drop` only goes if it is still that same change, not a later one.
-export async function saveOps(put: Op[], drop: Op[] = []): Promise<void> {
-  const tx = (await open()).transaction('ops', 'readwrite');
+/// `drop` only goes if it is still that same change, not a later one. The versions that
+/// lost are kept at the same time: a change is never forgotten without them.
+export async function saveOps(put: Op[], drop: Op[] = [], losses: Loss[] = []): Promise<void> {
+  const tx = (await open()).transaction(['ops', 'losses'], 'readwrite');
+  for (const loss of losses) tx.objectStore('losses').put(loss);
   const store = tx.objectStore('ops');
   for (const op of drop) {
     const kept = await result(store.get(op.key) as IDBRequest<Op | undefined>);
     if (kept?.updated === op.updated) store.delete(op.key);
   }
   for (const op of put) store.put(op);
+  await done(tx);
+}
+
+export async function dropLoss(id: string): Promise<void> {
+  const tx = (await open()).transaction('losses', 'readwrite');
+  tx.objectStore('losses').delete(id);
   await done(tx);
 }
 

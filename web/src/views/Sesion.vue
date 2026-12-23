@@ -86,7 +86,7 @@ let saved = false;
 function guardar() {
   if (!listo.value || saved) return;
   if (!base) datos.crearSesion({ ...draft.value, task: draft.value.task.trim() });
-  else if (!datos.cambiarSesion(props.id, () => draftPatch(base, draft.value, proyecto.value))) {
+  else if (!datos.cambiarSesion(props.id, () => draftPatch(base, draft.value, proyecto.value), base)) {
     error.value = 'Esta sesión se ha borrado en otro equipo mientras la editabas.';
     return;
   }

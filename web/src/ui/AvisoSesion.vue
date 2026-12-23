@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { useDatos } from '../stores/datos';
 import Icono from './Icono.vue';
+import { enlace } from './ruta';
 
+withDefaults(defineProps<{ revisar?: boolean }>(), { revisar: true });
 const datos = useDatos();
 const cambios = (n: number) => (n === 1 ? '1 cambio' : `${n} cambios`);
 </script>
@@ -25,13 +27,17 @@ const cambios = (n: number) => (n === 1 ? '1 cambio' : `${n} cambios`);
   <section v-if="datos.otraCuenta" aria-label="Otra cuenta" class="sesion">
     <h2>Has entrado con {{ datos.otraCuenta }}</h2>
     <p>
-      Hay {{ cambios(datos.pendientes) }} sin subir de {{ datos.cuenta }}. Si cambias de cuenta, se
-      perderán.
+      Hay {{ datos.resumenPorPerder }} de {{ datos.cuenta }}. Si cambias de cuenta, se perderán.
     </p>
     <button @click="datos.resolverCuenta(0)">Volver a mi cuenta</button>
-    <button class="perder" @click="datos.resolverCuenta(datos.pendientes)">
-      Perder {{ cambios(datos.pendientes) }} y cambiar
+    <button class="perder" @click="datos.resolverCuenta(datos.porPerder)">
+      Perder {{ cambios(datos.porPerder) }} y cambiar
     </button>
+  </section>
+  <section v-if="datos.perdidas.length && revisar" aria-label="Cambios por revisar" class="sesion">
+    <h2>{{ datos.perdidas.length === 1 ? 'Hay un cambio' : `Hay ${datos.perdidas.length} cambios` }} por revisar</h2>
+    <p>Se cambió lo mismo en el móvil y en otro equipo. La versión que no ha quedado está guardada aquí.</p>
+    <a class="boton" :href="enlace('mas', 'revisar')">Revisar</a>
   </section>
   <p v-if="datos.modo === 'pruebas'" class="pruebas">
     Modo de pruebas: ves y cambias la copia de Tagoror-pruebas, no tus datos.
@@ -68,7 +74,12 @@ p {
   line-height: 20px;
   color: #c9ccd3;
 }
-button {
+button,
+.boton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   width: 100%;
   height: 46px;
   margin-top: 12px;

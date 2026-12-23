@@ -10,19 +10,27 @@ import type { Modo } from '../local/db';
 import { readBirthdays } from '../model/birthdays';
 import { type Collection, readCollections, readItems, statePatch } from '../model/collections';
 import { dayOf, timeLabel } from '../model/dates';
-import { createNote, deleteElement, deleteNote, type NewNote, patchElement, patchNote } from '../model/edit';
+import { createNote, deleteElement, deleteNote, type NewNote, patchElement, patchNote, putOf } from '../model/edit';
 import { readCategories, readEvents } from '../model/events';
 import { type Json, objects, str } from '../model/json';
 import {
+  adoptBases,
   alive,
   applyOps,
   COLLECTIONS,
   filesOf,
+  keyFor,
+  type Loss,
+  lossesOf,
+  noteWritten,
   NOTES,
   type Op,
+  type Prefix,
+  recover,
   reopen,
   settle,
   TRACKING,
+  unseen,
 } from '../model/merge';
 import { readAreas, readNotes } from '../model/notes';
 import {
@@ -109,6 +117,8 @@ export const useDatos = defineStore('datos', () => {
   const files = shallowRef<ReadonlyMap<string, Cached>>(new Map());
   /// The last change made here to each thing, uploaded or not.
   const ops = shallowRef<ReadonlyMap<string, Op>>(new Map());
+  /// Versions that lost against another device, until the user decides.
+  const perdidas = shallowRef<Loss[]>([]);
   const modo = ref<Modo>('lectura');
   const cambiando = ref(false);
   /// The account just signed in with, when changes of the previous one would be lost.
@@ -142,6 +152,14 @@ export const useDatos = defineStore('datos', () => {
   const avisos = computed(() => problemas.value.map((p) => fileProblem(p.code, p.name)));
 
   const pendientes = computed(() => [...ops.value.values()].filter((op) => !op.sent).length);
+  /// What moving to another account or folder would lose, and how to say it.
+  const porPerder = computed(() => pendientes.value + perdidas.value.length);
+  const resumenPorPerder = computed(() => {
+    const [n, m] = [pendientes.value, perdidas.value.length];
+    const waiting = n ? `${n} ${n === 1 ? 'cambio' : 'cambios'} sin subir` : '';
+    const review = m ? `${m} ${n ? '' : m === 1 ? 'cambio ' : 'cambios '}por revisar` : '';
+    return [waiting, review].filter(Boolean).join(' y ');
+  });
   const editable = computed(() => modo.value !== 'lectura' && hayDatos.value && !cambiando.value);
   /// Without its file in Drive there is nowhere to write: the desktop creates it.
   const seguimientoEditable = computed(() => editable.value && files.value.has(TRACKING));
@@ -150,8 +168,13 @@ export const useDatos = defineStore('datos', () => {
   /// At start: what is on the phone, and Google's script for the button.
   async function preparar() {
     try {
-      const { files: list, meta, ops: changes } = await db.load();
+      const { files: list, meta, ops: kept, losses } = await db.load();
+      const changes = adoptBases(kept, worldOf(new Map(list.map((f) => [f.name, f]))), meta?.readAt ?? 0);
       ops.value = new Map(changes.map((op) => [op.key, op]));
+      perdidas.value = losses.sort((a, b) => b.at - a.at);
+      // Before anything is read over what they were made on.
+      const adopted = changes.filter((op, k) => op !== kept[k]);
+      if (adopted.length) void db.saveOps(adopted).catch(() => {});
       modo.value = meta?.modo ?? 'lectura';
       backedUp = meta?.backedUpFor === BACKUP_FOR ? (meta.backedUp ?? 0) : 0;
       files.value = new Map(list.map((f) => [f.name, f]));
@@ -227,9 +250,9 @@ export const useDatos = defineStore('datos', () => {
       // Writing was allowed for one account, not for whichever comes next.
       if (otherAccount) target = 'lectura';
       const asks = () => {
-        if ((!otherAccount && target === modo.value) || pendientes.value <= discard) return false;
+        if ((!otherAccount && target === modo.value) || porPerder.value <= discard) return false;
         if (otherAccount) otraCuenta.value = account;
-        else error.value = 'Hay cambios sin subir: confirma antes de cambiar.';
+        else error.value = `Hay ${resumenPorPerder.value}: confirma antes de cambiar.`;
         estado.value = 'parado';
         return true;
       };
@@ -247,6 +270,7 @@ export const useDatos = defineStore('datos', () => {
       if (other) forgetUrls();
       if (other) {
         ops.value = new Map();
+        perdidas.value = [];
         backedUp = 0;
       }
       files.value = next;
@@ -318,15 +342,24 @@ export const useDatos = defineStore('datos', () => {
       await backUp(drive, listing, `${dayOf(now)} ${timeLabel(now).replace(':', '.')}`);
       backedUp = now;
       await db.save([], meta(), false).catch(() => {});
+    }, {
+      writing: async (about) => {
+        if (mine !== attempt) return;
+        ops.value = noteWritten(ops.value, about);
+        await db.saveOps(about.map((op) => ops.value.get(op.key)).filter((op) => op !== undefined)).catch(() => {});
+      },
+      replaced: (losses) => {
+        if (mine === attempt) guardar([], [], losses);
+      },
     });
     if (mine !== attempt) return;
 
     files.value = got.files;
     const world = worldOf(got.files);
-    const done = settle(ops.value, batch, world, got.confirmed, Date.now());
+    const done = settle(ops.value, got.batch, world, got.confirmed, Date.now());
     const left = reopen(world, [...done.ops.values()], Date.now(), KEEP_MS).batch;
     ops.value = new Map(left.map((op) => [op.key, op]));
-    await db.saveOps(left, done.dropped).catch(() => {});
+    await guardar(left, done.dropped, done.losses);
     if (got.failed[0]) {
       error.value = explain(got.failed[0], cuenta.value);
     } else if (batch.some((op) => filesOf(op).some((f) => writable.has(f) && read.has(f) && !got.confirmed.has(f)))) {
@@ -336,6 +369,18 @@ export const useDatos = defineStore('datos', () => {
     }
     const changed = [...got.files.values()].filter((f) => read.get(f.name) !== f);
     if (changed.length) await db.save(changed, meta(), false).catch(() => {});
+  }
+
+  /// On the phone, what lost along with the changes that go.
+  function guardar(put: Op[], drop: Op[], losses: Loss[]): Promise<void> {
+    if (losses.length) {
+      const ids = new Set(losses.map((l) => l.id));
+      perdidas.value = [...losses, ...perdidas.value.filter((l) => !ids.has(l.id))];
+    }
+    return db.saveOps(put, drop, losses).catch(() => {
+      if (losses.length)
+        error.value = 'Hay cambios por revisar que no se han podido guardar en el móvil. Revísalos antes de cerrar la app.';
+    });
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -348,36 +393,55 @@ export const useDatos = defineStore('datos', () => {
     const list = made.filter((op) => op !== null);
     if (!list.length || !editable.value) return;
     const next = new Map(ops.value);
-    for (const op of list) next.set(op.key, op);
+    const world = worldOf(files.value);
+    const losses: Loss[] = [];
+    for (const op of list) {
+      const last = next.get(op.key);
+      if (last) losses.push(...lossesOf(world, last, Date.now()));
+      next.set(op.key, op);
+    }
     ops.value = next;
+    if (losses.length) void guardar([], [], losses);
     void db.saveOps(list).catch(() => {
       error.value = 'El cambio no se ha podido guardar en el móvil. No cierres la app hasta que se suba.';
     });
     programar();
   }
 
+  const ultimo = (prefix: Prefix, id: string) => ops.value.get(keyFor(prefix, id));
+  /// What arrived while a form was open, if saving it replaces it.
+  function sinVer(key: string, base: Json | undefined, there: Json | undefined, patch: Json) {
+    const losses = base && there ? unseen(key, base, there, patch, Date.now()) : [];
+    if (losses.length) void guardar([], [], losses);
+  }
   /// A note as it is in the file, for the editor.
   const bruta = (id: string): Json | undefined =>
     objects(raiz.value.notes).find((n) => str(n.id) === id);
   /// `base` stands in for a note that was deleted elsewhere while it was edited.
   function cambiarNota(id: string, patch: (note: Json) => Json, base?: Json) {
-    const note = bruta(id) ?? base;
-    if (note) anotar(patchNote(note, patch(note), Date.now()));
+    const there = bruta(id);
+    const note = there ?? base;
+    if (!note) return;
+    const made = patch(note);
+    sinVer(keyFor('n', id), base, there, made);
+    anotar(patchNote(note, made, Date.now(), ultimo('n', id)));
   }
   const crearNota = (n: NewNote) => anotar(createNote(n, crypto.randomUUID(), Date.now()));
   function borrarNota(id: string) {
     const note = bruta(id);
-    if (note) anotar(deleteNote(note, Date.now()));
+    if (note) anotar(deleteNote(note, Date.now(), ultimo('n', id)));
   }
 
   const sesionBruta = (id: string): Json | undefined =>
     objects(raizSeguimiento.value.sessions).find((s) => str(s.id) === id);
   /// False if it is no longer there: it was deleted on another device.
-  function cambiarSesion(id: string, patch: (raw: Json, now: number) => Json): boolean {
+  function cambiarSesion(id: string, patch: (raw: Json, now: number) => Json, base?: Json): boolean {
     const raw = sesionBruta(id);
     if (!raw || !seguimientoEditable.value) return false;
     const now = Date.now();
-    anotar(patchElement('s', raw, patch(raw, now), now));
+    const made = patch(raw, now);
+    sinVer(keyFor('s', id), base, raw, made);
+    anotar(patchElement('s', raw, made, now, ultimo('s', id)));
     return true;
   }
   const pausarSesion = (id: string) => cambiarSesion(id, pausePatch);
@@ -388,7 +452,8 @@ export const useDatos = defineStore('datos', () => {
   function iniciarSesion(task: string, project: string) {
     if (!seguimientoEditable.value) return;
     const current = abiertas.value[0] && sesionBruta(abiertas.value[0].id);
-    anotar(...startSession(current, task, proyectoDe(project), crypto.randomUUID(), Date.now()));
+    const last = current && ultimo('s', str(current.id));
+    anotar(...startSession(current, task, proyectoDe(project), crypto.randomUUID(), Date.now(), last));
   }
   function crearSesion(s: { task: string; project: string; start: number; end: number }) {
     if (!seguimientoEditable.value) return;
@@ -396,17 +461,47 @@ export const useDatos = defineStore('datos', () => {
   }
   function borrarSesion(id: string) {
     const raw = sesionBruta(id);
-    if (raw && seguimientoEditable.value) anotar(deleteElement('s', raw, Date.now()));
+    if (raw && seguimientoEditable.value) anotar(deleteElement('s', raw, Date.now(), ultimo('s', id)));
   }
 
   function cambiarElemento(id: string, patch: (raw: Json, now: number) => Json) {
     const raw = objects(raizColecciones.value.items).find((i) => str(i.id) === id);
     if (!raw || !coleccionesEditable.value) return;
     const now = Date.now();
-    anotar(patchElement('i', raw, patch(raw, now), now));
+    anotar(patchElement('i', raw, patch(raw, now), now, ultimo('i', id)));
   }
   const cambiarEstado = (id: string, c: Collection, state: string) =>
     cambiarElemento(id, (raw, now) => statePatch(raw, c, state, now));
+
+  /// @name What lost against another device.
+  /// @{
+  const LISTS = { n: raiz, s: raizSeguimiento, i: raizColecciones };
+  const FIELDS = { n: 'notes', s: 'sessions', i: 'items' };
+  /// As it is now, or undefined if it was deleted.
+  const actual = (l: Loss): Json | undefined => {
+    const prefix = l.key[0] as Prefix;
+    return objects(LISTS[prefix].value[FIELDS[prefix]]).find((v) => keyFor(prefix, str(v.id)) === l.key);
+  };
+  const recuperable = (l: Loss) =>
+    ({ n: editable, s: seguimientoEditable, i: coleccionesEditable })[l.key[0] as Prefix].value;
+  function recuperar(l: Loss) {
+    if (!recuperable(l)) return;
+    anotar(recover(l, mundo.value, Date.now(), ops.value.get(l.key)));
+    descartar(l);
+  }
+  /// As another note. Without its images: the desktop deletes the files along with the
+  /// first of the two that is deleted.
+  function recuperarAparte(l: Loss) {
+    if (!recuperable(l) || !l.element) return;
+    const title = `${str(l.element.title)} (recuperada)`.trim();
+    anotar(putOf('n', { ...l.element, id: crypto.randomUUID(), title, images: [], updated: Date.now() }));
+    descartar(l);
+  }
+  function descartar(l: Loss) {
+    perdidas.value = perdidas.value.filter((v) => v.id !== l.id);
+    void db.dropLoss(l.id).catch(() => {});
+  }
+  /// @}
 
   /// Another folder, or writing or not. `discard` as in leer().
   async function cambiarModo(target: Modo, discard: number) {
@@ -446,6 +541,7 @@ export const useDatos = defineStore('datos', () => {
     clearTimeout(timer);
     desconectar();
     ops.value = new Map();
+    perdidas.value = [];
     modo.value = 'lectura';
     backedUp = 0;
     olvidarDejadas();
@@ -531,6 +627,7 @@ export const useDatos = defineStore('datos', () => {
     notas, areas, temporizadores, cumples, eventos, categorias,
     proyectos, sesiones, abiertas, colecciones, elementos,
     modo, cambiando, pendientes, editable, otraCuenta,
+    perdidas, porPerder, resumenPorPerder, actual, recuperable, recuperar, recuperarAparte, descartar,
     preparar, conectar, leer, refrescar, despedir, olvidar, imagen,
     seguimientoEditable, coleccionesEditable,
     bruta, crearNota, cambiarNota, borrarNota,

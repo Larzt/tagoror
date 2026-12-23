@@ -8,7 +8,10 @@ import { COLLECTIONS, NOTES, type Prefix, TRACKING } from './merge';
 /// not part of the app.
 
 export type Files = Record<string, string>;
-const FIELDS = ['id', 'title', 'updated'];
+const FIELDS = ['id', 'title', 'task', 'due', 'dueAtMs', 'repeat', 'fired', 'updated'];
+/// Where each thing keeps its words.
+export const WORDS: Record<Prefix, string> = { n: 'title', s: 'task', i: 'title' };
+const WEEK = 7 * 86_400_000;
 const PLACES: [Prefix, string, string][] = [
   ['n', NOTES, 'notes'],
   ['s', TRACKING, 'sessions'],
@@ -32,12 +35,28 @@ export class Desktop {
     return this.lists.n;
   }
   create(id: string, title: string, now: number, kind: Prefix = 'n') {
-    this.lists[kind] = [{ id, title, updated: now }, ...this.lists[kind]];
+    this.lists[kind] = [{ id, [WORDS[kind]]: title, updated: now }, ...this.lists[kind]];
     this.deleted.delete(`${kind}:${id}`);
     if (kind === 'n') this.orderUpdated = now;
   }
   edit(id: string, title: string, now: number, kind: Prefix = 'n') {
-    this.lists[kind] = this.lists[kind].map((n) => (n.id === id ? { ...n, title, updated: now } : n));
+    this.lists[kind] = this.lists[kind].map((n) => (n.id === id ? { ...n, [WORDS[kind]]: title, updated: now } : n));
+  }
+  /// Whoever changes the date writes its label too, and it rings again.
+  schedule(id: string, at: number, repeat: string, now: number) {
+    this.lists.n = this.notes.map((n) =>
+      n.id === id ? { ...n, dueAtMs: at, due: `el ${at}`, repeat, fired: false, updated: now } : n,
+    );
+  }
+  /// AlertCenter::silence(), and stampChanges() after it. Whether it was ringing.
+  silence(id: string, now: number): boolean {
+    const n = this.notes.find((v) => v.id === id);
+    const at = num(n?.dueAtMs);
+    if (!n || !at || n.fired || at > now) return false;
+    const weeks = Math.floor((now - at) / WEEK) + 1;
+    const rang = n.repeat === 'weekly' ? { dueAtMs: at + weeks * WEEK, fired: false } : { fired: true };
+    this.lists.n = this.notes.map((v) => (v === n ? { ...n, ...rang, updated: now } : v));
+    return true;
   }
   remove(id: string, now: number, kind: Prefix = 'n') {
     this.lists[kind] = this.lists[kind].filter((n) => n.id !== id);
@@ -147,7 +166,7 @@ export class Desktop {
 
   payload(name = NOTES): string {
     const sorted = (kind: Prefix) =>
-      [...this.lists[kind]].sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
+      this.lists[kind].map(known).sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
     const root: Json =
       name === TRACKING
         ? { projects: [], sessions: sorted('s') }
@@ -156,7 +175,7 @@ export class Desktop {
           : {
               areas: [],
               deleted: Object.fromEntries([...this.deleted].sort(([a], [b]) => (a < b ? -1 : 1))),
-              notes: this.notes,
+              notes: this.notes.map(known),
               orderUpdated: this.orderUpdated,
               timers: [],
             };
@@ -168,6 +187,6 @@ export class Desktop {
   }
 }
 
-/// It only keeps the fields it knows.
+/// It only keeps the fields it knows, always in the same order.
 const known = (o: Json): Json =>
   Object.fromEntries(FIELDS.filter((f) => f in o).map((f) => [f, o[f]]));

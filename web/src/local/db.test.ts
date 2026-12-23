@@ -15,6 +15,7 @@ describe('caché local', () => {
       files: [file('notes.json', '1')],
       meta: { account: 'a@example.com', readAt: 5 },
       ops: [],
+      losses: [],
     });
   });
 
@@ -51,6 +52,20 @@ describe('caché local', () => {
     expect((await db.load()).ops).toEqual([]);
   });
 
+  it('guarda lo que ha perdido a la vez que olvida el cambio, y se va con la cuenta', async () => {
+    const op: Op = { key: 'n:a', kind: 'del', updated: 1, sent: 0 };
+    const loss = { id: 'n:a 1', key: 'n:a', at: 2, kind: 'kept', element: null, winner: { id: 'a' } } as const;
+    await db.saveOps([op]);
+    await db.saveOps([], [op], [loss]);
+    await db.saveOps([], [], [loss]);
+    expect(await db.load()).toMatchObject({ ops: [], losses: [loss] });
+    await db.dropLoss(loss.id);
+    expect((await db.load()).losses).toEqual([]);
+    await db.saveOps([], [], [loss]);
+    await db.save([], { account: 'b@example.com', readAt: 6 }, true);
+    expect((await db.load()).losses).toEqual([]);
+  });
+
   it('actualiza la base de la fase 2 sin perder lo guardado', async () => {
     await db.load();
     vi.resetModules();
@@ -72,6 +87,7 @@ describe('caché local', () => {
       files: [file('notes.json', '1')],
       meta: { account: 'a', readAt: 1 },
       ops: [],
+      losses: [],
     });
     vi.unstubAllGlobals();
   });
@@ -96,7 +112,7 @@ describe('caché local', () => {
     expect([got.ops, got.meta?.modo, got.meta?.backedUpFor]).toEqual([[op], 'real', undefined]);
     await expect(
       new Promise((resolve, reject) => {
-        const old = indexedDB.open('tagoror', 2);
+        const old = indexedDB.open('tagoror', 3);
         old.onsuccess = resolve;
         old.onerror = () => reject(old.error);
       }),

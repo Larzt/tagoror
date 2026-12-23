@@ -1,4 +1,4 @@
-import { applyOps, filesOf, isMarked, NOTES, type Op, sameContent, type World } from '../model/merge';
+import { aboutToWrite, applyOps, filesOf, isMarked, type Loss, NOTES, type Op, type Put, replaced, sameContent, type World } from '../model/merge';
 import { type Drive, DriveError, type DriveFile, ROOT_FOLDER } from './drive';
 import { type Cached, FILES, readFile } from './pull';
 
@@ -16,6 +16,15 @@ export interface Pushed {
   confirmed: Set<string>;
   /// Those that could not be read or written. The others went on.
   failed: DriveError[];
+  /// The changes, as noteWritten() leaves them.
+  batch: Op[];
+}
+/// What the phone has to keep, as it happens: the app may be closed at any moment.
+export interface Keep {
+  /// Before writing: what these changes are about to be written as.
+  writing?: (ops: Put[]) => Promise<void>;
+  /// What somebody else had really changed, and has been replaced.
+  replaced?: (losses: Loss[]) => void;
 }
 
 type Writer = Pick<Drive, 'stat' | 'readJson' | 'writeJson'>;
@@ -37,14 +46,21 @@ export async function pushChanges(
   read: ReadonlyMap<string, Cached>,
   batch: Op[],
   beforeWriting: () => Promise<void>,
+  keep: Keep = {},
 ): Promise<Pushed> {
-  const out: Pushed = { files: new Map(read), confirmed: new Set(), failed: [] };
+  const out: Pushed = { files: new Map(read), confirmed: new Set(), failed: [], batch };
   const usable = (name: string) => files.has(name) && read.has(name);
-  const ops = batch.filter((op) => filesOf(op).every(usable));
+  let ops = batch.filter((op) => filesOf(op).every(usable));
   let copied = false;
-  const prepare = async () => {
+  const prepare = async (about: Put[]) => {
     if (!copied) await beforeWriting();
     copied = true;
+    if (!about.length) return;
+    await keep.writing?.(about);
+    const by = new Map(about.map((op) => [op.key, op]));
+    const noted = (op: Op) => by.get(op.key) ?? op;
+    ops = ops.map(noted);
+    out.batch = out.batch.map(noted);
   };
 
   for (const name of new Set([NOTES, ...ops.flatMap(filesOf)])) {
@@ -52,7 +68,7 @@ export async function pushChanges(
     const mine = () =>
       name === NOTES ? ops : ops.filter((op) => op.kind === 'put' || isMarked(worldOf(out.files), op));
     try {
-      if (await pushFile(drive, files.get(name)!, out.files, mine, prepare)) out.confirmed.add(name);
+      if (await pushFile(drive, files.get(name)!, out.files, mine, prepare, keep.replaced ?? (() => {}))) out.confirmed.add(name);
     } catch (e) {
       // Without a connection, a session or its copy, there is nothing to go on with.
       const own = e instanceof DriveError && !['token-caducado', 'sin-conexion'].includes(e.code);
@@ -74,7 +90,8 @@ async function pushFile(
   file: DriveFile,
   seen: Map<string, Cached>,
   ops: () => Op[],
-  beforeWriting: () => Promise<void>,
+  prepare: (about: Put[]) => Promise<void>,
+  onReplaced: (losses: Loss[]) => void,
 ): Promise<boolean> {
   const { name } = file;
   let uploads = 0;
@@ -83,7 +100,8 @@ async function pushFile(
     const merged = applyOps(worldOf(seen), ops())[name]!;
     if (sameContent(merged, current.root)) return true;
     if (uploads === UPLOADS || checks === CHECKS) return false;
-    await beforeWriting();
+    // The copies first: after them, nothing but the check before writing.
+    await prepare(aboutToWrite(worldOf(seen), ops(), name));
 
     const before = await drive.stat(file);
     if (!before.md5Checksum) throw new DriveError('google-error', 'archivo sin md5');
@@ -91,7 +109,13 @@ async function pushFile(
       seen.set(name, await readFile(drive, before));
       continue;
     }
-    const written = await drive.writeJson(file, merged);
+    const over = replaced(worldOf(seen), ops().filter((op) => filesOf(op).at(-1) === name), Date.now());
+    const written = await drive.writeJson(file, merged).catch((e: unknown) => {
+      // Cut off: it may have been written all the same.
+      if (over.length && e instanceof DriveError && e.code === 'sin-conexion') onReplaced(over);
+      throw e;
+    });
+    if (over.length) onReplaced(over);
     ++uploads;
     const after = await drive.stat(file);
     if (written.md5Checksum && after.md5Checksum === written.md5Checksum) {

@@ -55,8 +55,9 @@ export function startSession(
   project: Project | undefined,
   id: string,
   now: number,
+  last?: Op,
 ): Op[] {
-  const stopped = current && patchElement('s', current, stopPatch(current, now), now);
+  const stopped = current && patchElement('s', current, stopPatch(current, now), now, last);
   return [...(stopped ? [stopped] : []), newSession({ task, project, start: now, end: 0 }, id, now)];
 }
 
