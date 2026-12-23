@@ -126,8 +126,10 @@ Si eliges esta opción, Tagoror sincroniza con el servidor que indiques, en una 
   lo administra puede tener acceso a ellos: Tagoror no los cifra antes de enviarlos.
 - **Credenciales:** la dirección, el usuario y la contraseña se guardan **solo en tu
   ordenador**, en la configuración de la aplicación y **sin cifrar**. El usuario y la contraseña
-  se envían a ese servidor para identificarte. Es mejor usar una contraseña de aplicación, que puedes
-  anular sin cambiar la principal.
+  se envían a ese servidor para identificarte. Si cambias de usuario o de servidor, o pasas de
+  `https` a `http`, sin escribir la contraseña, Tagoror borra la guardada y te la pide antes de
+  sincronizar. Es mejor usar una contraseña de aplicación, que puedes anular sin cambiar la
+  principal.
 - **Conexión:** si no indicas otra cosa, usa `https`. Si escribes una dirección que empieza por
   `http://`, los datos y la contraseña viajan sin cifrar.
 - **Cómo dejarlo:** *Olvidar* borra del ordenador la dirección, el usuario y la contraseña.
@@ -338,7 +340,9 @@ If you choose this option, Tagoror syncs with the server you enter, in a folder 
   to it: Tagoror does not encrypt it before sending.
 - **Credentials:** the address, user name and password are stored **only on your computer**, in
   the application's configuration and **unencrypted**. The user name and password are sent to
-  that server to identify you. An app password is better, as you can revoke it without changing your main one.
+  that server to identify you. If you change the user or the server, or go from `https` to
+  `http`, without typing the password, Tagoror deletes the stored one and asks for it before
+  syncing. An app password is better, as you can revoke it without changing your main one.
 - **Connection:** unless you say otherwise, it uses `https`. If you enter an address starting
   with `http://`, the data and the password travel unencrypted.
 - **How to stop:** *Forget* deletes the address, user name and password from the computer.

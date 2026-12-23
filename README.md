@@ -475,7 +475,9 @@
 - With Google Drive it asks for the narrowest permission Google has
   (`drive.file`): the app sees the files it created and nothing else in your
   Drive. With WebDAV, an *app password* (Nextcloud and ownCloud have them) can
-  be revoked on its own without touching your real one.
+  be revoked on its own without touching your real one. The stored password is
+  only used with the user and server it was typed for: change either, or go from
+  `https` to `http`, and Tagoror asks for it again.
 - The connection belongs to the computer, not to the notes: it is kept in the
   app's settings, not in `notes.json`, so it does not travel to a USB stick or
   into the backups. **Disconnect** or **Forget** removes it; your notes stay on

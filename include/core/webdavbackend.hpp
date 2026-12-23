@@ -27,8 +27,15 @@ public:
     QString server() const { return m_server; }
     QString user() const { return m_user; }
     bool hasPassword() const { return !m_password.isEmpty(); }
+    /// Server and user are known but the password is not: nothing is sent
+    /// until it is typed.
+    bool needsPassword() const {
+        return !m_server.isEmpty() && !m_user.isEmpty() && m_password.isEmpty();
+    }
     /// Stores new credentials. A different server or user is another copy:
-    /// what was merged from the old one is forgotten.
+    /// what was merged from the old one is forgotten. An empty @p password
+    /// keeps the stored one only for the same user on the same origin (scheme,
+    /// host and port); otherwise it is dropped, never sent somewhere else.
     void setCredentials(const QString &server, const QString &user, const QString &password);
     void forget();
 
@@ -39,6 +46,9 @@ public:
                 const QByteArray &data, std::function<void(bool, Remote)> done) override;
 
 private:
+    /// True without complete credentials, with error() set: a pass already
+    /// running when they changed must stop, not go on without a password.
+    bool refuse();
     QUrl urlFor(const QString &dir, const QString &name = QString()) const;
     QNetworkReply *send(const QByteArray &verb, const QUrl &url, const QByteArray &body = {},
                         const QByteArray &depth = {});

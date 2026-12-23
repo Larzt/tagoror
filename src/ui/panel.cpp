@@ -882,7 +882,8 @@ QWidget *Panel::buildBody() {
             [this](const QString &server, const QString &user, const QString &password) {
         m_sync->webdav()->setCredentials(server, user, password);
         m_settings->refresh();
-        m_sync->syncNow();   // the first pass also tells whether the credentials work
+        // The first pass also tells whether the credentials work.
+        if (m_sync->webdav()->ready()) m_sync->syncNow();
     });
     connect(m_settings, &SettingsView::webdavForgetRequested, this, [this] {
         m_sync->webdav()->forget();

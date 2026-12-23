@@ -675,7 +675,8 @@ QString SettingsView::syncSignature() const {
     QStringList parts{m_sync->provider(), QString::number(m_sync->when()),
                       QString::number(g->state()), g->account(), g->lastError(),
                       m_sync->webdav()->server(), m_sync->webdav()->user(),
-                      m_sync->webdav()->ready() ? "ready" : "", m_sync->folder()->path(),
+                      m_sync->webdav()->ready() ? "ready" : "",
+                      m_sync->webdav()->needsPassword() ? "password" : "", m_sync->folder()->path(),
                       m_sync->folder()->error()};
     const CalendarSync *cal = g->calendar();
     parts << (cal->enabled() ? "on" : "off") << (g->hasCalendarScope() ? "scope" : "")
@@ -701,6 +702,8 @@ QString SettingsView::syncStatus(bool *bad) const {
     const SyncEngine *e = m_sync->engine();
     const SyncBackend *b = e->backend();
     if (!b) return L("Sin sincronizar · las notas se quedan en este equipo");
+    if (b == m_sync->webdav() && m_sync->webdav()->needsPassword())
+        return L("Falta la contraseña");
     if (!b->ready()) return L("Sin configurar todavía");
     if (e->state() == SyncEngine::Syncing) return L("Sincronizando…");
     if (e->state() == SyncEngine::Failed) {
@@ -863,14 +866,23 @@ void SettingsView::addProvider(const QString &id, const QString &icon, const QSt
         auto *passLabel = new QLabel(L("Contraseña de app"));
         passLabel->setObjectName("setFieldLabel");
         passCol->addWidget(passLabel);
-        // Never shown back: an empty field on save keeps the stored one.
+        // Never shown back: an empty field on save keeps the stored one, unless
+        // the server or the user changed.
         auto *pass = field(w->hasPassword() ? L("guardada") : QString(), QString(), true);
         passCol->addWidget(pass);
         pair->addLayout(userCol, 1);
         pair->addLayout(passCol, 1);
         col->addLayout(pair);
+        if (w->needsPassword()) {
+            auto *ask = new QLabel(L("Escribe la contraseña de este servidor y usuario para sincronizar."));
+            ask->setObjectName("meta");
+            ask->setStyleSheet("color: #ff7a6b;");
+            ask->setWordWrap(true);
+            ask->setMinimumWidth(24);   // see *Card widths*
+            col->addWidget(ask);
+        }
         auto *buttons = new QHBoxLayout;
-        if (w->ready()) {
+        if (w->ready() || w->needsPassword()) {
             auto *forget = actionButton(L("Olvidar"));
             connect(forget, &QToolButton::clicked, this, [this] { emit webdavForgetRequested(); });
             buttons->addWidget(forget);

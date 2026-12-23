@@ -5,6 +5,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSettings>
+#include <QTimer>
 #include <QXmlStreamReader>
 
 #include "core/lang.hpp"
@@ -17,6 +18,15 @@ constexpr int kTimeoutMs = 60000;
 const QByteArray kPropfind =
     "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
     "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:getetag/><d:resourcetype/></d:prop></d:propfind>";
+
+/// Whether two addresses are the same scheme, host and port. QUrl lowercases
+/// the first two; a missing port is the scheme's own.
+bool sameOrigin(const QString &a, const QString &b) {
+    const QUrl x(a), y(b);
+    const auto port = [](const QUrl &u) { return u.port(u.scheme() == "http" ? 80 : 443); };
+    return x.isValid() && y.isValid() && !x.host().isEmpty() && x.scheme() == y.scheme() &&
+           x.host() == y.host() && port(x) == port(y);
+}
 
 }  // namespace
 
@@ -40,6 +50,10 @@ void WebDavBackend::setCredentials(const QString &server, const QString &user,
     QString base = server.trimmed();
     while (base.endsWith('/')) base.chop(1);
     if (!base.isEmpty() && !base.contains("://")) base.prepend("https://");
+    // The stored password belongs to one user on one server: never sent to
+    // another, nor in the clear if https became http.
+    if (!password.isEmpty()) m_password = password;
+    else if (user.trimmed() != m_user || !sameOrigin(base, m_server)) m_password.clear();
     QSettings s;
     if (base != m_server || user.trimmed() != m_user) {
         // Another server or account is another copy: nothing merged from the old
@@ -48,11 +62,11 @@ void WebDavBackend::setCredentials(const QString &server, const QString &user,
     }
     m_server = base;
     m_user = user.trimmed();
-    if (!password.isEmpty()) m_password = password;
     s.beginGroup("sync/webdav");
     s.setValue("server", m_server);
     s.setValue("user", m_user);
-    s.setValue("password", m_password);
+    if (m_password.isEmpty()) s.remove("password");
+    else s.setValue("password", m_password);
     s.endGroup();
     m_error.clear();
     emit changed();
@@ -65,6 +79,12 @@ void WebDavBackend::forget() {
     m_password.clear();
     m_error.clear();
     emit changed();
+}
+
+bool WebDavBackend::refuse() {
+    if (ready()) return false;
+    m_error = L("Falta la contraseña del servidor WebDAV.");
+    return true;
 }
 
 QUrl WebDavBackend::urlFor(const QString &dir, const QString &name) const {
@@ -102,6 +122,10 @@ bool WebDavBackend::ok(QNetworkReply *r) {
 /// MKCOL on the root and then on @p dir. 405 means it already exists, which is
 /// the usual case and not an error.
 void WebDavBackend::ensure(const QString &dir, std::function<void(bool)> next) {
+    if (refuse()) {
+        next(false);
+        return;
+    }
     QNetworkReply *r = send("MKCOL", urlFor(QString()));
     connect(r, &QNetworkReply::finished, this, [this, r, dir, next] {
         r->deleteLater();
@@ -114,6 +138,10 @@ void WebDavBackend::ensure(const QString &dir, std::function<void(bool)> next) {
             next(true);
             return;
         }
+        if (refuse()) {
+            next(false);
+            return;
+        }
         QNetworkReply *r2 = send("MKCOL", urlFor(dir));
         connect(r2, &QNetworkReply::finished, this, [this, r2, next] {
             r2->deleteLater();
@@ -124,6 +152,11 @@ void WebDavBackend::ensure(const QString &dir, std::function<void(bool)> next) {
 }
 
 void WebDavBackend::list(const QString &dir, std::function<void(bool, Listing)> done) {
+    if (refuse()) {
+        // Answered on the next turn of the loop, like any other reply.
+        QTimer::singleShot(0, this, [done] { done(false, {}); });
+        return;
+    }
     const QUrl url = urlFor(dir);
     QNetworkReply *r = send("PROPFIND", url, kPropfind, "1");
     connect(r, &QNetworkReply::finished, this, [this, r, dir, url, done] {
@@ -177,6 +210,11 @@ void WebDavBackend::list(const QString &dir, std::function<void(bool, Listing)> 
 
 void WebDavBackend::download(const QString &dir, const QString &name, const Remote &,
                              std::function<void(bool, QByteArray)> done) {
+    if (refuse()) {
+        // Answered on the next turn of the loop, like any other reply.
+        QTimer::singleShot(0, this, [done] { done(false, {}); });
+        return;
+    }
     QNetworkReply *r = send("GET", urlFor(dir, name));
     connect(r, &QNetworkReply::finished, this, [this, r, done] {
         r->deleteLater();
@@ -190,6 +228,11 @@ void WebDavBackend::download(const QString &dir, const QString &name, const Remo
 
 void WebDavBackend::upload(const QString &dir, const QString &name, const Remote &,
                            const QByteArray &data, std::function<void(bool, Remote)> done) {
+    if (refuse()) {
+        // Answered on the next turn of the loop, like any other reply.
+        QTimer::singleShot(0, this, [done] { done(false, {}); });
+        return;
+    }
     QNetworkReply *r = send("PUT", urlFor(dir, name), data);
     connect(r, &QNetworkReply::finished, this, [this, r, name, done] {
         r->deleteLater();
