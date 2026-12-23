@@ -523,6 +523,25 @@ always, and those two rows in settings are simply disabled.
    `TAGOROR_GOOGLE_CLIENT_ID` and `TAGOROR_GOOGLE_CLIENT_SECRET`; the release
    workflows already pass them to the AppImage and Windows builds.
 
+### On your phone
+
+**[tagoror.appstride.org/app](https://tagoror.appstride.org/app/)** opens the same
+notes in the phone's browser, and can be added to the home screen as an app. It is made
+for the iPhone and needs sync through **Google Drive**.
+
+- See and edit notes, with their images, planner events and tasks and tracked sessions,
+  and the progress, state and rating of what is in your collections. The rest can be
+  seen but not changed.
+- Add photos from the camera or the library. They are uploaded as JPEG, without the
+  place or the camera's details.
+- Without a connection you can still read and edit; changes go up when you connect.
+- It starts **read-only**. You can try it on a copy of your data first, and it makes a
+  dated backup in your Drive before its first change to the real one.
+- If the phone and a computer change the same thing, one version stays and the other is
+  kept for you to review. It never deletes files from your Drive.
+- There is no server in between: the page talks to Google directly. What it keeps on the
+  phone and how to delete it is in the [privacy policy](PRIVACY.md).
+
 ### Look and feel
 
 - Accent colour from a swatch or any hex value you type, plus an opacity slider.
@@ -602,6 +621,13 @@ cmake --build build
 Playback goes through Qt Multimedia's FFmpeg backend, so that plugin has to be
 installed — on Arch it ships separately as `qt6-multimedia-ffmpeg`; on Debian it
 comes with `qt6-multimedia-dev`.
+
+### The web app for the phone
+
+It lives in `web/` and is built separately, with Node. [`web/README.md`](web/README.md)
+(in Spanish) explains how to run and publish it, the sync rules it keeps and its limits.
+**Read it before changing a JSON format or how the desktop syncs**: the web app has its
+own copy of that logic, and nothing warns you if the two drift apart.
 
 ## Installing as a desktop app
 
@@ -865,6 +891,7 @@ include/ui/      panel, navigator, navbar, areatabs,          the window, its pa
                  dragwidgets, elidedlabel, imagethumb
 include/audio/   recorder, alarm, wave                        microphone, alarm tone, WAV
 src/             the matching implementations, same folders
+web/             the web app for the phone; built into docs/app/
 packaging/       .desktop template and the rasterised icons
 tagoror.svg        app icon
 tagoror-small.svg  simplified variant, used below 32px
@@ -930,4 +957,9 @@ synthesised at runtime.
 - As a widget it is a utility window by design, so it stays out of the taskbar
   and the alt-tab list: fold it into the dock instead of minimising it, or
   switch to app mode for an ordinary window.
-- There is no automated test suite yet.
+- The desktop app has no automated test suite yet. The web app has one, but it tests
+  against a copy of the desktop's sync rules, not against the C++ itself.
+- The web app works only with Google Drive, does not notify you while it is closed, does
+  not record or play voice notes, and leaves Google Calendar to the computers: an event
+  changed on the phone gets there when one of them syncs.
+- A photo added on the phone may be the only copy until it is uploaded.
