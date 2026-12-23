@@ -1,4 +1,4 @@
-import { isObject, type Json, num, str } from './json';
+import { isObject, type Json, num, str, strings } from './json';
 
 /// What to do with a change made here when Drive's version is not the one it was made on.
 ///
@@ -37,6 +37,8 @@ export interface Mine {
   /// in changes made before they were kept.
   bases?: Base[];
   written?: Written;
+  /// For a deletion, the images added here: they are not somebody else's news.
+  own?: string[];
 }
 
 export type Fate =
@@ -47,8 +49,9 @@ export type Fate =
   /// Drive's wins. `quiet` if it was changed after seeing this one: nothing is lost.
   | { kind: 'lost'; quiet: boolean };
 
-/// How a card looks. It is nobody's text, and always stays as it is in Drive.
-const LOOK = ['folded', 'bodyHeight', 'imagesHidden'];
+/// How a card looks. It is nobody's text, and always stays as it is in Drive. So does the
+/// list of images, which is merged on its own: see pictures.ts.
+const LOOK = ['folded', 'bodyHeight', 'imagesHidden', 'images'];
 const APART = new Set(['id', 'updated', 'fired', 'dueAtMs', ...LOOK]);
 const DAY = 86_400_000;
 
@@ -83,6 +86,10 @@ export function changed(from: Json, to: Json, known: ReadonlySet<string>): strin
 /// Whether the desktop wrote something on its own.
 const rang = (from: Json, to: Json) =>
   !same(from.fired, to.fired) || num(from.dueAtMs) !== num(to.dueAtMs);
+
+/// Whether nothing but the images differs, not even how the card looks.
+export const alike = (a: Json, b: Json, known: ReadonlySet<string>) =>
+  [...known].every((f) => f === 'updated' || f === 'images' || same(a[f], b[f]));
 
 /// Whether it has an alert that has been stopped, or may have been.
 const stopped = (v: Json) => v.fired === true || (num(v.dueAtMs) > 0 && !same(v.repeat, 'once'));
@@ -142,6 +149,10 @@ export function fateOf(
   const again = sameContent({ ...to.element, updated: 0 }, { ...written.element, updated: 0 });
   return { ...to, updated: Math.max(to.updated, written.updated + (again ? 0 : 1)) };
 }
+const unseenImages = ({ bases, own }: Mine, there: Json): boolean => {
+  const seen = [...(bases ?? []).flatMap((b) => strings(b.element.images)), ...(own ?? [])];
+  return strings(there.images).some((n) => !seen.includes(n));
+};
 function decide(
   mine: Mine,
   there: Json | undefined,
@@ -166,6 +177,8 @@ function decide(
   let undone = false;
   for (const { element: base, until, unsure } of [...(bases ?? [])].reverse()) {
     if (changed(base, there, known).length) continue;
+    // Deleting a note takes its images along: one nobody had seen here is news.
+    if (!element && unseenImages(mine, there)) continue;
     // Uploaded, and the version before it is back: a computer that had not seen it, if it
     // also wrote something on its own; if not, somebody put it back as it was. When an
     // alert was stopped both before and now, there is no telling: Drive's stays, and says so.
@@ -222,6 +235,10 @@ export interface Loss {
   element: Json | null;
   /// What stayed; null if it was deleted.
   winner: Json | null;
+  /// Only its images were lost, not a change to the note itself.
+  images?: true;
+  /// The images whose only copy is on this phone.
+  photos?: string[];
 }
 
 /// The same content, whatever the order of the keys: Qt and JavaScript write the

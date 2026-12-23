@@ -2,6 +2,7 @@ import type { Collection } from './collections';
 import { changed, type Loss } from './conflict';
 import { dayOf, relativeDay, timeLabel } from './dates';
 import { type Json, num, objects, str, strings } from './json';
+import { imagesOf } from './pictures';
 import { differs } from './eventmerge';
 import { KNOWN } from './merge';
 import type { Area } from './notes';
@@ -25,10 +26,6 @@ type Say = (v: unknown, whole: Json, names: Names) => string;
 const text: Say = (v) => (typeof v === 'number' ? String(v) : str(v));
 const moment: Say = (v) =>
   num(v) ? `${relativeDay(dayOf(num(v)), dayOf(Date.now()))} ${timeLabel(num(v))}` : '';
-const count = (one: string, many: string): Say => (v) => {
-  const n = Array.isArray(v) ? v.length : 0;
-  return n ? `${n} ${n === 1 ? one : many}` : '';
-};
 const when: Say = (v, e) => {
   const today = dayOf(Date.now());
   const days = [str(v), str(e.endDate)].filter(Boolean).map((d) => relativeDay(d, today));
@@ -45,7 +42,6 @@ const FIELDS: Record<string, [string, string, Say][]> = {
     ['repeat', 'Se repite', (v) => REPEATS[str(v)] ?? 'No'],
     ['area', 'Área', (v, _, { areas }) => (areas.find((a) => a.id === (str(v) || 'default')) ?? areas[0])?.name ?? ''],
     ['links', 'Enlaces', (v) => objects(v).map((l) => str(l.label) || str(l.url)).join('\n')],
-    ['images', 'Imágenes', count('imagen', 'imágenes')],
   ],
   s: [
     ['task', 'Tarea', text],
@@ -82,6 +78,10 @@ export const titleOf = (loss: Loss, now: Json | undefined): string => {
   const o = now ?? loss.element ?? loss.winner ?? {};
   return str(o.title) || str(o.task) || 'Sin título';
 };
+
+/// The images of the version that was lost and are not in the one there is.
+export const missingImages = (loss: Loss, now: Json | undefined): string[] =>
+  loss.key.startsWith('n:') ? imagesOf(loss.element).filter((n) => !imagesOf(now).includes(n)) : [];
 
 /// What changes between the version that was lost and the one there is. Of something that
 /// is gone, all it had. What has no name here is said to be there.

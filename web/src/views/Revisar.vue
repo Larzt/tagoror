@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import type { Loss } from '../model/merge';
-import { differences, titleOf } from '../model/review';
+import { differences, missingImages, titleOf } from '../model/review';
 import { useDatos } from '../stores/datos';
+import Imagen from '../ui/Imagen.vue';
 import { ignorarToques } from '../ui/toques';
 
 const datos = useDatos();
@@ -17,6 +19,10 @@ function motivo(l: Loss): string {
     return now
       ? `${Lo} borraste en el móvil, pero en otro equipo se cambió después. No se ha borrado.`
       : 'Ya no existe.';
+  if (l.images)
+    return now
+      ? 'Una imagen que añadiste en el móvil ya no está en la nota, que se cambió en otro equipo.'
+      : 'Le añadiste imágenes en el móvil, pero la nota se borró en otro equipo.';
   if (l.kind === 'theirs')
     return now
       ? 'Tu cambio del móvil es posterior y ha sustituido a este, hecho en otro equipo.'
@@ -27,6 +33,14 @@ function motivo(l: Loss): string {
 }
 const aparte = (l: Loss) =>
   l.key.startsWith('n:') && !!l.element && l.element.type !== 'voice' && !!datos.actual(l);
+/// Photos there is no other copy of are not thrown away with one tap.
+const tirando = ref('');
+function descartar(l: Loss) {
+  if (l.photos?.length && tirando.value !== l.id) tirando.value = l.id;
+  else hacer(datos.descartar, l);
+}
+const fotos = (n: number) =>
+  n === 1 ? 'Una de sus fotos solo está en este móvil.' : `${n} de sus fotos solo están en este móvil.`;
 /// The next card takes the place of this one under the finger.
 function hacer(action: (l: Loss) => void, l: Loss) {
   ignorarToques();
@@ -56,6 +70,12 @@ function hacer(action: (l: Loss) => void, l: Loss) {
           <span>{{ d.now || 'Vacío' }}</span>
         </dd>
       </dl>
+      <div v-if="missingImages(l, datos.actual(l)).length" class="imagenes">
+        <Imagen v-for="n in missingImages(l, datos.actual(l))" :key="n" :nombre="n" alt="Imagen de la versión guardada">
+          <p class="motivo">Conecta con Drive para verla.</p>
+        </Imagen>
+      </div>
+      <p v-if="l.photos?.length" class="motivo aviso">{{ fotos(l.photos.length) }}</p>
       <div class="botones">
         <button
           v-if="l.element || datos.actual(l)"
@@ -73,13 +93,10 @@ function hacer(action: (l: Loss) => void, l: Loss) {
         >
           Guardar como nota aparte
         </button>
-        <button class="secundario" @click="hacer(datos.descartar, l)">
-          {{ datos.actual(l) ? 'Dejarlo como está' : 'Descartar' }}
+        <button class="secundario" :class="{ peligro: tirando === l.id }" @click="descartar(l)">
+          {{ tirando === l.id ? 'Perder sus fotos' : datos.actual(l) ? 'Dejarlo como está' : 'Descartar' }}
         </button>
       </div>
-      <p v-if="aparte(l) && (l.element?.images as unknown[] | undefined)?.length" class="motivo">
-        La nota aparte no lleva las imágenes.
-      </p>
     </article>
   </template>
 </template>
@@ -126,6 +143,24 @@ span {
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
+}
+.imagenes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+.imagenes img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 10px;
+}
+.aviso {
+  color: var(--amber);
+}
+.peligro {
+  color: var(--alert);
 }
 .botones {
   display: flex;

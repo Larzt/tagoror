@@ -3,6 +3,7 @@ import { Desktop, WORDS } from './desktop.testing';
 import {
   addItem, areaField, createNote, deleteElement, deleteNote, type Draft, draftOf, draftPatch, dueFields, patchElement, patchNote, putOf, removeItem, setItem,
 } from './edit';
+import { addPic, imagesOf, removePic } from './pictures';
 import type { Json } from './json';
 import * as merge from './merge';
 import { alive, COLLECTIONS, NOTES, type Op, type Prefix, sameContent, TRACKING, type World } from './merge';
@@ -312,11 +313,12 @@ describe('dos ordenadores y un móvil a la vez', () => {
   }
 
   it('acaban iguales, sin perder el último cambio de nada y sin bucles', async () => {
-    const crossed = { pull: 0, stat: 0, write: 0, confirm: 0, read: 0, mitad: 0 };
+    const crossed = { foto: 0, pull: 0, stat: 0, write: 0, confirm: 0, read: 0, mitad: 0 };
     let unconfirmed = 0;
     let rung = 0;
     let rungOver = 0;
     let saved = 0;
+    const shots = { stayed: 0, gone: 0, kept: 0 };
     for (let seed = FIRST; seed < FIRST + SEQUENCES; ++seed) {
       const rnd = random(seed);
       const files = new Desktop().files();
@@ -334,6 +336,7 @@ describe('dos ordenadores y un móvil a la vez', () => {
       const owed = new Set<string>(); // the phone's, replaced by somebody who had not seen it
       const kept = new Set<unknown>();
       const keep = (losses: merge.Loss[]) => {
+        for (const { element } of losses) for (const i of imagesOf(element)) kept.add(i);
         for (const { element } of losses) for (const f of ['title', 'task']) kept.add(element?.[f]);
         saved += losses.length;
       };
@@ -344,6 +347,12 @@ describe('dos ordenadores y un móvil a la vez', () => {
         if (was && said.has(was) && saw !== was) owed.add(was);
       };
       const pick = (list: Json[]) => list[rnd(list.length)];
+      // The photos of the phone: what their file and their user went through.
+      const photos = new Map<string, { note: string; gone: boolean }>();
+      const inDrive = new Set<string>();
+      /// Somebody who has them takes them away.
+      const drops = (names: string[]) => { for (const n of names) if (photos.has(n)) photos.get(n)!.gone = true; };
+      const phoneShows = () => alive(merge.applyOps(worldOf(read), merge.shown(ops.values())));
 
       const others = () => {
         now += 10 * (1 + rnd(5)); // two stamps in the same instant are not this test's matter
@@ -353,13 +362,24 @@ describe('dos ordenadores y un móvil a la vez', () => {
         const n = pick(pc.lists[kind]);
         const key = `${kind}:${String(n?.id)}`;
         const word = n?.[WORDS[kind]];
-        switch (rnd(16)) {
+        switch (rnd(20)) {
           case 0:
             pc.create(`p${now}`, title, now, kind);
             if (kind === 'n' && rnd(3)) pc.schedule(`p${now}`, now - rnd(3), rnd(2) ? 'weekly' : 'once', now);
             last.set(`${kind}:p${now}`, title); break;
           case 1: if (n) { over(key, word); pc.edit(String(n.id), title, now, kind); last.set(key, title); } break;
-          case 2: if (n) { over(key, word); pc.remove(String(n.id), now, kind); last.set(key, null); } break;
+          case 2: if (n) { over(key, word); if (kind === 'n') drops(imagesOf(n)); pc.remove(String(n.id), now, kind); last.set(key, null); } break;
+          case 16: phonePhotos(); break;
+          case 17: {
+            // An image of the computer, or one taken out there: it is an edit of the whole note.
+            const v = pick(pc.notes);
+            if (!v || last.get(`n:${String(v.id)}`) !== v.title) break;
+            const out = rnd(2) ? imagesOf(v)[0] : undefined;
+            if (out) drops([out]);
+            else inDrive.add(`pc${now}`);
+            pc.images(String(v.id), (all) => (out ? all.filter((i) => i !== out) : [...all, `pc${now}`]), now);
+            break;
+          }
           case 3: if (pc.notes.length > 1) pc.reorder(now); break;
           case 4: phoneEdits(title); break;
           case 5: {
@@ -381,6 +401,8 @@ describe('dos ordenadores y un móvil a la vez', () => {
               return (
                 last.get(k) === v.title ||
                 (byPhone.has(k) && bases.length > 0 &&
+                  // An image the phone had not seen is a reason to keep a note deleted there.
+                  imagesOf(v).every((i) => photos.has(i) || ops.get(k)!.bases!.some((b) => imagesOf(b.element).includes(i))) &&
                   bases.every(({ element: b }) => !b.fired && b.dueAtMs === v.dueAtMs))
               );
             });
@@ -403,6 +425,8 @@ describe('dos ordenadores y un móvil a la vez', () => {
           ? putOf(kind, { id: `m${now}`, [WORDS[kind]]: title, updated: now })
           : kill ? deleteElement(kind, old, now, ops.get(`${kind}:${String(old.id)}`))
             : patchElement(kind, old, { [WORDS[kind]]: title }, now, ops.get(`${kind}:${String(old.id)}`))!;
+        // Deleting the note takes all of its photos, seen or not.
+        if (kill && kind === 'n') for (const p of photos.values()) if (p.note === old.id) p.gone = true;
         const previous = ops.get(op.key);
         if (previous) keep(merge.lossesOf(worldOf(read), previous, now));
         ops.set(op.key, op);
@@ -410,6 +434,21 @@ describe('dos ordenadores y un móvil a la vez', () => {
         said.add(title);
         last.set(op.key, kill ? null : title);
         byPhone.add(op.key);
+      };
+      const phonePhotos = () => {
+        const old = pick(phoneShows()[NOTES]!.notes as Json[]);
+        if (!old) return;
+        const [name] = imagesOf(old);
+        if (name && !rnd(3)) {
+          const op = ops.get(`g:${name}`);
+          drops([name]);
+          if (op?.kind === 'pic' && !op.ready) ops.delete(op.key);
+          else ops.set(`g:${name}`, removePic(old, name, now, op?.kind === 'pic' ? op : undefined));
+          return;
+        }
+        const op = addPic(old, `f${now}`, now);
+        ops.set(op.key, op);
+        photos.set(op.name, { note: op.note, gone: false });
       };
       const crossing = (step: keyof typeof crossed) => {
         const was = JSON.stringify(files);
@@ -440,6 +479,9 @@ describe('dos ordenadores y un móvil a la vez', () => {
           crossing(patched ? 'mitad' : 'write');
           wrote = file.name;
           ++patched;
+          if (file.name === NOTES)
+            for (const n of root.notes as Json[])
+              for (const i of imagesOf(n)) expect(inDrive.has(i), `semilla ${seed}: ${i} sin su archivo`).toBe(true);
           files[file.name] = JSON.stringify(root);
           return { ...file, md5Checksum: files[file.name] };
         },
@@ -456,6 +498,19 @@ describe('dos ordenadores y un móvil a la vez', () => {
         }
         read = next;
         told = { ...worldOf(read) };
+        await phonePushes();
+        for (const op of [...ops.values()]) {
+          if (op.kind !== 'pic' || op.ready) continue;
+          crossing('foto');
+          if (!calm && rnd(3)) continue; // cut off
+          inDrive.add(op.name);
+          const still = ops.get(op.key);
+          if (still?.kind === 'pic' && !still.out) ops.set(op.key, { ...still, ready: true });
+        }
+        await phonePushes();
+        return patched > 0;
+      };
+      const phonePushes = async () => {
         const { batch } = merge.reopen(worldOf(read), [...ops.values()], now, Infinity);
         ops = new Map(batch.map((op) => [op.key, op]));
         const out = await pushChanges(fake, there, read, batch, async () => {}, {
@@ -471,7 +526,6 @@ describe('dos ordenadores y un móvil a la vez', () => {
         keep(done.losses);
         for (const op of done.arrived)
           expect(merge.applyOps(told, [op]) === told, `semilla ${seed}: ${op.key} marcado sin estar`).toBe(true);
-        return patched > 0;
       };
 
       for (let step = 0; step < 60; ++step) {
@@ -497,11 +551,18 @@ describe('dos ordenadores y un móvil a la vez', () => {
             (JSON.parse(pc.payload(name)) as Json)[list], `semilla ${seed}`,
           ).toEqual(final);
       }
+      const notes = look(NOTES).root.notes as Json[];
+      for (const [name, { note, gone }] of photos) {
+        const there = imagesOf(notes.find((n) => n.id === note)).filter((i) => i === name).length;
+        expect(there, `semilla ${seed}: ${name} repetida`).toBeLessThan(2);
+        if (!gone) expect(there === 1 || kept.has(name), `semilla ${seed}: ${name} perdida sin avisar`).toBe(true);
+        ++shots[there ? 'stayed' : gone ? 'gone' : 'kept'];
+      }
       for (const word of owed) expect(kept.has(word), `semilla ${seed}: ${word} perdido sin avisar`).toBe(true);
       expect([...ops.values()].every((op) => op.sent > 0), `semilla ${seed}`).toBe(true);
     }
     // The crossings this is about did happen, many times.
-    console.log(`${SEQUENCES} secuencias; cruces: ${JSON.stringify(crossed)}; sin confirmar: ${unconfirmed}; avisos detenidos: ${rung}, ${rungOver} sobre algo cambiado; versiones guardadas: ${saved}`);
+    console.log(`${SEQUENCES} secuencias; cruces: ${JSON.stringify(crossed)}; sin confirmar: ${unconfirmed}; avisos detenidos: ${rung}, ${rungOver} sobre algo cambiado; versiones guardadas: ${saved}; fotos: ${JSON.stringify(shots)}`);
     if (SEQUENCES >= 5000) for (const n of Object.values(crossed)) expect(n).toBeGreaterThan(500);
     if (SEQUENCES >= 5000) expect(Math.min(rungOver, saved)).toBeGreaterThan(500);
   }, 600_000);

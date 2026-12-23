@@ -24,9 +24,10 @@ import {
   without,
 } from './eventmerge';
 import { deleteEvent, putEvent } from './edit';
-import { isObject, type Json, num, str } from './json';
+import { isObject, type Json, num, str, strings } from './json';
+import { type Pic, picFate, picLoss } from './pictures';
 
-export { type Loss, sameContent };
+export { type Loss, type Pic, sameContent };
 
 /// Merging this phone's changes with the files in Drive. Pure: no network, no clock
 /// and no interface.
@@ -92,7 +93,9 @@ export const KNOWN: Record<string, ReadonlySet<string>> = Object.fromEntries(
   Object.entries(KINDS).map(([prefix, { known }]) => [prefix, known]),
 );
 export type Prefix = 'n' | 's' | 'i' | 'e';
-const kindOf = (key: string): Kind | undefined => KINDS[key.slice(0, key.indexOf(':'))];
+/// An image is a change to its note.
+const kindOf = (key: string): Kind | undefined =>
+  key.startsWith('g:') ? KINDS.n : KINDS[key.slice(0, key.indexOf(':'))];
 
 export interface Put {
   key: string;
@@ -127,8 +130,10 @@ export interface Del {
   bases?: Base[];
   /// Only for events: what it said when it was deleted.
   known?: Known;
+  /// Only for notes: the images added here, which are not somebody else's news.
+  own?: string[];
 }
-export type Op = Put | Del;
+export type Op = Put | Del | Pic;
 
 /// Store::keyOf().
 export const keyFor = (prefix: Prefix, id: string): string => `${prefix}:${id}`;
@@ -166,7 +171,7 @@ export const elementOf = (world: World, key: string): Json | undefined => {
   return isObject(found) ? found : undefined;
 };
 const isEvent = (key: string) => key.startsWith('e:');
-const fate = (op: Op, there: Json | undefined, tomb: number | undefined): Fate =>
+const fate = (op: Put | Del, there: Json | undefined, tomb: number | undefined): Fate =>
   isEvent(op.key)
     ? eventFate(op, there, tomb)
     : fateOf(
@@ -227,7 +232,7 @@ function revived(op: Put): Json {
   return last.gcalId ? { ...last, gcalHash: '' } : last;
 }
 
-function eventFate(op: Op, there: Json | undefined, tomb = -1): Fate {
+function eventFate(op: Put | Del, there: Json | undefined, tomb = -1): Fate {
   const { updated } = op;
   const stamp = updatedOf(there);
   if (op.kind === 'del') {
@@ -254,7 +259,7 @@ function eventFate(op: Op, there: Json | undefined, tomb = -1): Fate {
 }
 /// Of a change to an event, the parts a computer has beaten.
 function beaten(op: Op, there: Json | undefined): string[] {
-  if (op.kind === 'del' || !op.changes || !there) return [];
+  if (op.kind !== 'put' || !op.changes || !there) return [];
   return overlay(baseOf(op, there), op.changes).lost;
 }
 /// The change without them, once they are kept.
@@ -269,12 +274,68 @@ export const unseenEvent = (key: string, base: Json, now: Json, next: Json, at: 
     : [];
 /// @}
 
-const fateIn = (world: World, op: Op): Fate =>
-  fate(op, elementOf(world, op.key), tombstone(tombstones(world), op.key));
+/// The note of an image, unless it is marked as deleted; and since when it is.
+function noteOf(world: World, op: Pic): [Json | undefined, number | undefined] {
+  const there = elementOf(world, `n:${op.note}`);
+  const tomb = tombstone(tombstones(world), `n:${op.note}`);
+  return [there && (tomb ?? -1) < updatedOf(there) ? there : undefined, tomb];
+}
+const picIn = (world: World, op: Pic) => picFate(op, ...noteOf(world, op), KINDS.n!.known);
+const fateIn = (world: World, op: Op): Fate | { kind: 'wait' } =>
+  op.kind === 'pic'
+    ? picIn(world, op)
+    : fate(op, elementOf(world, op.key), tombstone(tombstones(world), op.key));
+/// The changes as they are shown here: also the images still to be uploaded.
+export const shown = (ops: Iterable<Op>): Op[] =>
+  [...ops].map((op) => (op.kind === 'pic' && !op.ready ? { ...op, ready: true } : op));
 
 /// Drive's files with these changes on them. `world` is not modified, and a file with
 /// nothing to change comes back as the same object.
 export function applyOps(world: World, ops: Iterable<Op>): World {
+  const pics: Pic[] = [];
+  const rest: (Put | Del)[] = [];
+  for (const op of ops)
+    if (op.kind === 'pic') pics.push(op);
+    else rest.push(op);
+  return apart(world, applyPics(applyElements(world, rest), pics), rest, pics);
+}
+/// A note's text and its images are changes apart, and any of them may have written it
+/// before: what they wrote is looked at together, so that no `updated` is used twice.
+function apart(before: World, after: World, rest: (Put | Del)[], pics: Pic[]): World {
+  if (after === before || !after[NOTES]) return after;
+  const past = new Map<string, Written[]>();
+  const add = (key: string, made: Written[] = []) =>
+    made.length && past.set(key, [...(past.get(key) ?? []), ...made]);
+  for (const op of rest) if (op.kind === 'put' && op.key.startsWith('n:') && op.written) add(op.key, [op.written]);
+  for (const op of pics) add(`n:${op.note}`, op.past);
+  if (!past.size) return after;
+  const was = new Set(listOf(before[NOTES]!, 'notes'));
+  let moved = false;
+  const notes = listOf(after[NOTES], 'notes').map((v) => {
+    const made = past.get(`n:${idOf(v)}`);
+    if (!made || was.has(v) || !isObject(v)) return v;
+    let updated = updatedOf(v);
+    while (made.some((w) => w.updated === updated && !sameContent({ ...v, updated }, w.element))) ++updated;
+    if (updated === v.updated) return v;
+    moved = true;
+    return { ...v, updated };
+  });
+  return moved ? { ...after, [NOTES]: { ...after[NOTES], notes } } : after;
+}
+/// After everything else: the note may be a new one, or be deleted here.
+function applyPics(world: World, pics: Pic[]): World {
+  const root = world[NOTES];
+  if (!root) return world;
+  let out = world;
+  for (const op of [...pics].sort((a, b) => a.updated - b.updated || (a.key < b.key ? -1 : 1))) {
+    const to = picIn(out, op);
+    if (to.kind !== 'write') continue;
+    const notes = listOf(out[NOTES]!, 'notes').map((v) => (idOf(v) === op.note ? to.element : v));
+    out = { ...out, [NOTES]: { ...out[NOTES], notes } };
+  }
+  return out;
+}
+function applyElements(world: World, ops: (Put | Del)[]): World {
   const lists = new Map<Kind, unknown[]>();
   const added: Put[] = [];
   let deleted = tombstones(world);
@@ -333,21 +394,34 @@ export function applyOps(world: World, ops: Iterable<Op>): World {
   return out;
 }
 
+const PAST = 10;
 /// These changes, remembering what they are about to be written as in one file. Only those
 /// that say something new.
-export const aboutToWrite = (world: World, ops: Op[], file: string): Put[] =>
-  ops.flatMap((op) => {
-    if (op.kind !== 'put' || isEvent(op.key) || kindOf(op.key)?.file !== file) return [];
-    const to = fateIn(world, op);
-    if (to.kind !== 'write' || !to.element || to.updated === op.written?.updated) return [];
-    return [{ ...op, written: { element: to.element, updated: to.updated } }];
+///
+/// A note and its images are written as one.
+export function aboutToWrite(world: World, ops: Op[], file: string): (Put | Pic)[] {
+  const alone = applyElements(world, ops.filter((op) => op.kind !== 'pic'));
+  const all = applyOps(world, ops);
+  return ops.flatMap((op): (Put | Pic)[] => {
+    if (op.kind === 'del' || isEvent(op.key) || kindOf(op.key)?.file !== file) return [];
+    if (fateIn(op.kind === 'pic' ? alone : world, op).kind !== 'write') return [];
+    const element = elementOf(all, op.kind === 'pic' ? `n:${op.note}` : op.key);
+    const updated = updatedOf(element);
+    if (!element) return [];
+    if (op.kind === 'pic') {
+      if (op.past?.some((w) => w.updated === updated)) return [];
+      return [{ ...op, past: [...(op.past ?? []), { element, updated }].slice(-PAST) }];
+    }
+    return updated === op.written?.updated ? [] : [{ ...op, written: { element, updated } }];
   });
+}
 /// The changes on the phone with that noted, also on those changed again meanwhile.
-export function noteWritten(ops: ReadonlyMap<string, Op>, about: Put[]): Map<string, Op> {
+export function noteWritten(ops: ReadonlyMap<string, Op>, about: (Put | Pic)[]): Map<string, Op> {
   const next = new Map(ops);
   for (const op of about) {
     const now = next.get(op.key);
-    if (now?.kind !== 'put') continue;
+    if (now?.kind === 'pic' && op.kind === 'pic') next.set(op.key, { ...now, past: op.past });
+    if (now?.kind !== 'put' || op.kind !== 'put') continue;
     next.set(op.key, now.updated === op.updated ? op : { ...now, written: op.written });
   }
   return next;
@@ -386,9 +460,17 @@ export function reopen(
   return {
     batch: learn(ops, world)
       .filter((op) => !old(op))
+      .map((op) => (op.kind === 'pic' ? seeing(op, world) : op))
       .map((op) => (op.sent && applyOps(world, [op]) !== world ? { ...op, sent: 0 } : op)),
     expired: ops.filter(old),
   };
+}
+
+/// The last version of the note seen with the image, or before it arrives.
+function seeing(op: Pic, world: World): Pic {
+  const [there] = noteOf(world, op);
+  if (!there || there === op.base || (op.sent && picIn(world, op).kind !== 'here')) return op;
+  return { ...op, base: there };
 }
 
 /// After uploading: which changes of the batch are marked as uploaded, and which are
@@ -412,11 +494,15 @@ export function settle(
     const to = fateIn(world, op);
     if (to.kind === 'lost') {
       dropped.push(op);
-      losses.push(...lossesOf(world, op, now));
+      // The images of a note deleted here afterwards go with it.
+      const del = op.kind === 'pic' ? ops.get(`n:${op.note}`) : undefined;
+      const own = del?.kind === 'del' && del.updated >= op.updated;
+      if (!own) losses.push(...lossesOf(world, op, now));
     } else if (to.kind === 'here') {
       losses.push(...lossesOf(world, op, now));
       const left = standing(world, op);
-      arrived.push(left.sent ? left : arrive(left, now, elementOf(world, op.key)));
+      const [there] = op.kind === 'pic' ? noteOf(world, op) : [elementOf(world, op.key)];
+      arrived.push(left.sent ? left : arrive(left, now, there));
     }
   }
   const next = new Map(ops);
@@ -428,12 +514,17 @@ const arrive = (op: Op, now: number, there: Json | undefined): Op => ({
   ...op,
   sent: now,
   ...(op.kind === 'put' && op.changes && { changes: markSent(op.changes, now), auto: autoOf(there ?? {}) }),
+  ...(op.kind === 'pic' && there && { base: there }),
   ...(op.bases && { bases: op.bases.map((b) => (b.until ? b : { ...b, until: now })) }),
 });
 
 /// What is lost if this change is forgotten now: also when another one, made on top of
 /// what Drive has, takes its place before the upload ends.
 export function lossesOf(world: World, op: Op, now: number): Loss[] {
+  if (op.kind === 'pic') {
+    const to = picIn(world, op);
+    return to.kind === 'lost' && !to.quiet ? [picLoss(op, noteOf(world, op)[0], now)] : [];
+  }
   const to = kindOf(op.key) ? fateIn(world, op) : undefined;
   const winner = elementOf(world, op.key) ?? null;
   const parts = beaten(op, winner ?? undefined);
@@ -457,7 +548,7 @@ export function lossesOf(world: World, op: Op, now: number): Loss[] {
 export const replaced = (world: World, ops: Iterable<Op>, now: number): Loss[] =>
   [...ops].flatMap((op) => {
     const to = kindOf(op.key) ? fateIn(world, op) : undefined;
-    if (to?.kind !== 'write' || !to.over) return [];
+    if (to?.kind !== 'write' || !('over' in to) || !to.over) return [];
     const id = `${op.key} ${updatedOf(to.over)}`;
     return [{ id, key: op.key, at: now, kind: 'theirs', element: to.over, winner: to.element }];
   });
@@ -467,7 +558,7 @@ export const replaced = (world: World, ops: Iterable<Op>, now: number): Loss[] =
 /// it may be somebody else's: what it replaces is kept.
 export function adoptBases(ops: Op[], world: World, readAt: number): Op[] {
   return ops.map((op) => {
-    if (op.bases || op.sent) return op;
+    if (op.kind === 'pic' || op.bases || op.sent) return op;
     if (!kindOf(op.key) || !world[kindOf(op.key)!.file]) return op;
     const there = elementOf(world, op.key);
     const unsure = readAt > op.updated && { unsure: true as const };
@@ -490,6 +581,9 @@ export function recover(loss: Loss, world: World, now: number, last?: Op): Op | 
   if (!loss.element) return there ? { ...common, kind: 'del' } : null;
   if (there && !changed(loss.element, there, known).length) return null;
   const element: Json = { ...(there ? whole(there, loss.element, known) : loss.element), updated };
+  // A note does not name an image that is not in Drive yet: see recoverPics().
+  if (!there && loss.photos)
+    element.images = strings(element.images).filter((n) => !loss.photos!.includes(n));
   // Its date may be another one: it rings if it is still to come.
   if (there && changed(loss.element, there, known).includes('dueAtMs')) element.fired = false;
   return { ...common, kind: 'put', element };

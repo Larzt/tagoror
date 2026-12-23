@@ -2,7 +2,8 @@ import { defineStore } from 'pinia';
 import { computed, ref, shallowRef } from 'vue';
 import { olvidarDejadas } from '../ui/dejadas';
 import { AuthError, loadGis, requestToken } from '../google/auth';
-import { Drive, DriveError, type DriveErrorCode, type DriveFile } from '../google/drive';
+import { Drive, DriveError, type DriveErrorCode, type DriveFile, ROOT_FOLDER } from '../google/drive';
+import { photoFolder, uploadPhoto } from '../google/photos';
 import { type Cached, type Problem, pull } from '../google/pull';
 import { backUp, prepareTests, pushChanges, TEST_FOLDER, worldOf } from '../google/push';
 import * as db from '../local/db';
@@ -37,16 +38,28 @@ import {
   noteWritten,
   NOTES,
   type Op,
+  type Pic,
   type Prefix,
   recover,
   reopen,
   settle,
+  shown,
   standing,
   TRACKING,
   unseen,
   unseenEvent,
 } from '../model/merge';
 import { readAreas, readNotes } from '../model/notes';
+import {
+  addPic,
+  imagesOf,
+  joinLosses,
+  picKey,
+  pictureName,
+  recoverPics,
+  removePic,
+  suffixOf,
+} from '../model/pictures';
 import {
   closePatch,
   newSession,
@@ -57,6 +70,7 @@ import {
 } from '../model/session';
 import { readTimers } from '../model/timers';
 import { isOpen, readProjects, readSessions } from '../model/tracking';
+import { prepararFoto } from '../ui/foto';
 
 const REFRESH_MS = 60_000;
 const IMAGES_AT_ONCE = 4;
@@ -68,6 +82,8 @@ const RETRY_MS = 30_000;
 const KEEP_MS = 30 * 86_400_000;
 /// Copies are made again before writing to files that were not written to before.
 const BACKUP_FOR = '4B';
+
+const FOTO_PERDIDA = 'El móvil ha borrado alguna foto que no se había subido. Vuelve a añadirla.';
 
 function fileProblem(code: DriveErrorCode, name: string): string {
   switch (code) {
@@ -109,6 +125,8 @@ function explain(e: unknown, account: string): string {
       case 'json-ilegible':
       case 'falta-archivo':
         return fileProblem(e.code, e.message);
+      case 'drive-lleno':
+        return 'Tu Google Drive está lleno: las fotos siguen en el móvil, sin subir.';
       case 'varias-carpetas':
         return `Hay ${e.message} carpetas con el mismo nombre que Tagoror en Drive y no se puede saber cuál es la buena.`;
       default:
@@ -149,7 +167,13 @@ export const useDatos = defineStore('datos', () => {
   const root = (name: string): Json => files.value.get(name)?.root ?? {};
   const hayDatos = computed(() => files.value.has(NOTES));
   /// What Drive had, with what was changed here on top.
-  const mundo = computed(() => alive(applyOps(worldOf(files.value), ops.value.values())));
+  const mundo = computed(() => alive(applyOps(worldOf(files.value), shown(ops.value.values()))));
+  /// The same without the images added or taken out here, which are changes apart: what a
+  /// change to a note is made on must not name a file that is not in Drive.
+  const mundoSinFotos = computed(() => {
+    const rest = [...ops.value.values()].filter((op) => op.kind !== 'pic');
+    return rest.length === ops.value.size ? mundo.value : alive(applyOps(worldOf(files.value), rest));
+  });
   const raiz = computed(() => mundo.value[NOTES] ?? {});
   const raizSeguimiento = computed(() => mundo.value[TRACKING] ?? {});
   const raizColecciones = computed(() => mundo.value[COLLECTIONS] ?? {});
@@ -168,13 +192,29 @@ export const useDatos = defineStore('datos', () => {
   const avisos = computed(() => problemas.value.map((p) => fileProblem(p.code, p.name)));
 
   const pendientes = computed(() => [...ops.value.values()].filter((op) => !op.sent).length);
+  const fotos = computed(() => [...ops.value.values()].filter((op): op is Pic => op.kind === 'pic'));
+  /// The images still to be uploaded, and those there is no other copy of: also the ones of
+  /// a note that was deleted elsewhere.
+  const sinSubir = computed(() => new Set(fotos.value.filter((op) => !op.ready).map((op) => op.name)));
+  const soloAqui = computed(
+    () =>
+      new Set([
+        ...fotos.value.filter((op) => !op.ready && !op.from).map((op) => op.name),
+        ...perdidas.value.flatMap((l) => l.photos ?? []),
+      ]),
+  );
+  const preparando = ref('');
+  /// What went wrong with a photo. It stays until it is closed: the next read does not fix it.
+  const avisoFotos = ref('');
   /// What moving to another account or folder would lose, and how to say it.
   const porPerder = computed(() => pendientes.value + perdidas.value.length);
   const resumenPorPerder = computed(() => {
     const [n, m] = [pendientes.value, perdidas.value.length];
     const waiting = n ? `${n} ${n === 1 ? 'cambio' : 'cambios'} sin subir` : '';
     const review = m ? `${m} ${n ? '' : m === 1 ? 'cambio ' : 'cambios '}por revisar` : '';
-    return [waiting, review].filter(Boolean).join(' y ');
+    const k = soloAqui.value.size;
+    const photos = k ? `, con ${k} ${k === 1 ? 'foto que solo está' : 'fotos que solo están'} en este móvil` : '';
+    return [waiting, review].filter(Boolean).join(' y ') + photos;
   });
   const editable = computed(() => modo.value !== 'lectura' && hayDatos.value && !cambiando.value);
   /// Without its file in Drive there is nowhere to write: the desktop creates it.
@@ -190,10 +230,18 @@ export const useDatos = defineStore('datos', () => {
   /// At start: what is on the phone, and Google's script for the button.
   async function preparar() {
     try {
-      const { files: list, meta, ops: kept, losses } = await db.load();
+      const { files: list, meta, ops: all, losses, photos } = await db.load();
+      const has = new Set(photos);
+      const broken = all.filter((op) => op.kind === 'pic' && !op.ready && !op.from && !has.has(op.name));
+      const kept = all.filter((op) => !broken.includes(op));
+      if (broken.length) {
+        avisoFotos.value = FOTO_PERDIDA;
+        void db.saveOps([], broken).catch(() => {});
+      }
       const changes = adoptBases(kept, worldOf(new Map(list.map((f) => [f.name, f]))), meta?.readAt ?? 0);
       ops.value = new Map(changes.map((op) => [op.key, op]));
       perdidas.value = losses.sort((a, b) => b.at - a.at);
+      soltarFotos(photos);
       // Before anything is read over what they were made on.
       const adopted = changes.filter((op, k) => op !== kept[k]);
       if (adopted.length) void db.saveOps(adopted).catch(() => {});
@@ -350,8 +398,100 @@ export const useDatos = defineStore('datos', () => {
     calendars: [...permitidos.value],
   });
 
-  /// Each file on its own: one that cannot be read does not stop the others.
+  /// First what does not wait for any photo; then the photos, and their names.
   async function subir(drive: Drive, listing: Map<string, DriveFile[]>, mine: number) {
+    await subirArchivos(drive, listing, mine);
+    if (mine !== attempt) return;
+    const some = await subirFotos(drive, mine);
+    if (mine === attempt && some) await subirArchivos(drive, listing, mine);
+  }
+
+  /// The photos of the notes that are in Drive, one by one. Whether any got there.
+  async function subirFotos(drive: Drive, mine: number): Promise<boolean> {
+    const world = worldOf(files.value);
+    const waiting = fotos.value.filter((op) => !op.ready && !op.out && elementOf(world, keyFor('n', op.note)));
+    if (!waiting.length) return false;
+    imageFolder ??= await photoFolder(drive, modo.value === 'pruebas' ? TEST_FOLDER : ROOT_FOLDER);
+    const list = await listImages(drive);
+    let some = false;
+    for (const { key } of waiting) {
+      if (mine !== attempt) return false;
+      let op = ops.value.get(key);
+      if (op?.kind !== 'pic' || op.out || op.ready) continue;
+      const { name } = op;
+      // Somebody else's file with that name: this one, never uploaded, takes another.
+      if (!op.file && list.has(op.name)) op = await renombrar(op, (n) => list.has(n));
+      if (op.name !== name && !ops.value.has(op.key)) continue;
+      const source = op.from ? list.get(op.from)?.[0] : await db.photo(op.name);
+      if (mine !== attempt) return false;
+      if (!source) {
+        quitarCambio(op);
+        avisoFotos.value = op.from
+          ? 'Una imagen de la nota recuperada ya no está en Drive y se ha quedado sin ella.'
+          : FOTO_PERDIDA;
+        continue;
+      }
+      if (!op.file) {
+        const next = cambiarFoto(op.key, { file: await drive.newId() });
+        if (!next) continue;
+        op = next;
+        await db.saveOps([op]).catch(() => {});
+      }
+      let file: DriveFile;
+      try {
+        file = await uploadPhoto(drive, imageFolder.id, { ...op, file: op.file! }, source);
+      } catch (e) {
+        if (!(e instanceof DriveError) || ['token-caducado', 'sin-conexion'].includes(e.code)) throw e;
+        if (mine !== attempt) return false;
+        // Deleted in Drive by hand after arriving: the next try makes another.
+        if (e.code === 'falta-archivo') cambiarFoto(op.key, { file: undefined });
+        error.value = explain(e, cuenta.value);
+        break;
+      }
+      if (mine !== attempt) return false;
+      list.set(op.name, [file]);
+      const ready = cambiarFoto(op.key, { ready: true });
+      if (!ready) soltarFotos([op.name]);
+      else await db.photoArrived(ready, op.name, file.md5Checksum ?? '').catch(() => {});
+      some = true;
+    }
+    return some;
+  }
+  /// If it is still waiting: its user may have taken it out meanwhile.
+  function cambiarFoto(key: string, patch: Partial<Pic>): Pic | undefined {
+    const op = ops.value.get(key);
+    if (op?.kind !== 'pic' || op.out) return undefined;
+    const next = { ...op, ...patch };
+    ops.value = new Map(ops.value).set(key, next);
+    return next;
+  }
+  async function renombrar(op: Pic, taken: (name: string) => boolean): Promise<Pic> {
+    const name = pictureName(op.note, op.updated, (n) => taken(n) || usado(n), suffixOf(op.name));
+    const next = { ...op, name, key: picKey(name) };
+    await db.renamePhoto(op, next, op.name, name);
+    const all = new Map(ops.value);
+    const waiting = all.delete(op.key);
+    if (waiting) all.set(next.key, next);
+    ops.value = all;
+    // Taken out meanwhile: the other name goes too.
+    if (!waiting) quitarCambio(next);
+    return next;
+  }
+  function quitarCambio(op: Pic) {
+    const next = new Map(ops.value);
+    next.delete(op.key);
+    ops.value = next;
+    void db.saveOps([], [op]).catch(() => {});
+    soltarFotos([op.name]);
+  }
+  /// Forgets the bytes of these, unless something still needs them.
+  function soltarFotos(names: string[]) {
+    const free = names.filter((name) => !soloAqui.value.has(name));
+    void db.dropPhotos(free).catch(() => {});
+  }
+
+  /// Each file on its own: one that cannot be read does not stop the others.
+  async function subirArchivos(drive: Drive, listing: Map<string, DriveFile[]>, mine: number) {
     const damaged = new Set(problemas.value.map((p) => p.name));
     const writable = new Map<string, DriveFile>();
     for (const [name, [file]] of listing) if (file && !damaged.has(name)) writable.set(name, file);
@@ -386,6 +526,7 @@ export const useDatos = defineStore('datos', () => {
     const left = reopen(world, [...done.ops.values()], Date.now(), KEEP_MS).batch;
     ops.value = new Map(left.map((op) => [op.key, op]));
     await guardar(left, done.dropped, done.losses);
+    soltarFotos(done.dropped.flatMap((op) => (op.kind === 'pic' ? [op.name] : [])));
     if (got.failed[0]) {
       error.value = explain(got.failed[0], cuenta.value);
     } else if (batch.some((op) => filesOf(op).some((f) => writable.has(f) && read.has(f) && !got.confirmed.has(f)))) {
@@ -399,6 +540,8 @@ export const useDatos = defineStore('datos', () => {
 
   /// On the phone, what lost along with the changes that go.
   function guardar(put: Op[], drop: Op[], losses: Loss[]): Promise<void> {
+    // The photos of a deleted note, with the note.
+    losses = joinLosses(perdidas.value, losses);
     if (losses.length) {
       const ids = new Set(losses.map((l) => l.id));
       perdidas.value = [...losses, ...perdidas.value.filter((l) => !ids.has(l.id))];
@@ -442,7 +585,7 @@ export const useDatos = defineStore('datos', () => {
   }
   /// A note as it is in the file, for the editor.
   const bruta = (id: string): Json | undefined =>
-    objects(raiz.value.notes).find((n) => str(n.id) === id);
+    objects(mundoSinFotos.value[NOTES]?.notes).find((n) => str(n.id) === id);
   /// `base` stands in for a note that was deleted elsewhere while it was edited.
   function cambiarNota(id: string, patch: (note: Json) => Json, base?: Json) {
     const there = bruta(id);
@@ -455,7 +598,69 @@ export const useDatos = defineStore('datos', () => {
   const crearNota = (n: NewNote) => anotar(createNote(n, crypto.randomUUID(), Date.now()));
   function borrarNota(id: string) {
     const note = bruta(id);
-    if (note) anotar(deleteNote(note, Date.now(), ultimo('n', id)));
+    const own = fotos.value.filter((op) => op.note === id && !op.out).map((op) => op.name);
+    if (note) anotar(deleteNote(note, Date.now(), ultimo('n', id), own));
+  }
+
+  const usados = new Set<string>();
+  /// Whether an image had this name here, ever: it is not given to another.
+  const usado = (name: string): boolean =>
+    usados.has(name) ||
+    ops.value.has(picKey(name)) ||
+    objects(raiz.value.notes).some((n) => imagesOf(n).includes(name)) ||
+    perdidas.value.some((l) => imagesOf(l.element).includes(name));
+  function nombreNuevo(note: string, at: number, suffix?: string): string {
+    const name = pictureName(note, at, usado, suffix);
+    usados.add(name);
+    return name;
+  }
+  /// One by one, each kept as soon as it is ready. What could not be added is said.
+  async function anadirFotos(id: string, picked: File[]) {
+    const base = bruta(id);
+    if (!base || !editable.value || preparando.value) return;
+    const [where, who] = [modo.value, cuenta.value];
+    const at = Date.now();
+    let unreadable = 0;
+    let unsaved = 0;
+    avisoFotos.value = '';
+    for (const [k, file] of picked.entries()) {
+      preparando.value = picked.length > 1 ? `Preparando ${k + 1} de ${picked.length}…` : 'Preparando…';
+      let data: ArrayBuffer;
+      try {
+        data = await prepararFoto(file);
+      } catch {
+        ++unreadable;
+        continue;
+      }
+      // Meanwhile it moved to another account or folder.
+      if (modo.value !== where || cuenta.value !== who) break;
+      const name = nombreNuevo(id, at + k);
+      const op = addPic(bruta(id) ?? base, name, at + k);
+      try {
+        await db.savePhotos([{ name, type: 'image/jpeg', data }], [op]);
+      } catch {
+        ++unsaved;
+        continue;
+      }
+      ops.value = new Map(ops.value).set(op.key, op);
+    }
+    preparando.value = '';
+    const say = (n: number, one: string, many: string) => (n ? (n === 1 ? one : `${n} ${many}`) : '');
+    const said = [
+      say(unreadable, 'Una imagen no se ha podido abrir y no se ha añadido.', 'imágenes no se han podido abrir y no se han añadido.'),
+      say(unsaved, 'Una foto no cabe en el móvil y no se ha añadido.', 'fotos no caben en el móvil y no se han añadido.'),
+    ].filter(Boolean);
+    avisoFotos.value = said.join(' ');
+    programar();
+  }
+  function quitarFoto(id: string, name: string) {
+    const note = bruta(id);
+    if (!note || !editable.value) return;
+    const last = ops.value.get(picKey(name));
+    const pic = last?.kind === 'pic' ? last : undefined;
+    // Never uploaded: nothing to say to anybody.
+    if (pic && !pic.ready) quitarCambio(pic);
+    else anotar(removePic(note, name, Date.now(), pic));
   }
 
   const sesionBruta = (id: string): Json | undefined =>
@@ -549,20 +754,43 @@ export const useDatos = defineStore('datos', () => {
   }
   function recuperar(l: Loss) {
     if (!recuperable(l)) return;
-    anotar(recover(l, mundo.value, Date.now(), ops.value.get(l.key)));
+    const now = Date.now();
+    const op = recover(l, mundoSinFotos.value, now, ops.value.get(l.key));
+    const there = actual(l);
+    const note = op?.kind === 'put' ? op.element : there;
+    const pics = l.element && note && l.key.startsWith('n:') ? recoverPics(l, there, note, now) : [];
+    anotar(op, ...pics);
     descartar(l);
   }
-  /// As another note. Without its images: the desktop deletes the files along with the
-  /// first of the two that is deleted.
-  function recuperarAparte(l: Loss) {
+  /// As another note, with copies of its images under names of its own: the desktop deletes
+  /// the files along with the first of the two notes that is deleted.
+  async function recuperarAparte(l: Loss) {
     if (!recuperable(l) || !l.element) return;
     const title = `${str(l.element.title)} (recuperada)`.trim();
-    anotar(putOf('n', { ...l.element, id: crypto.randomUUID(), title, images: [], updated: Date.now() }));
+    const now = Date.now();
+    const note = { ...l.element, id: crypto.randomUUID(), title, images: [], updated: now };
+    const made: Op[] = [putOf('n', note)];
+    const photos: db.Photo[] = [];
+    try {
+      for (const [k, from] of imagesOf(l.element).entries()) {
+        const name = nombreNuevo(note.id, now + k, suffixOf(from));
+        const photo = l.photos?.includes(from) ? await db.photo(from) : undefined;
+        if (photo) photos.push({ ...photo, name });
+        made.push(addPic(note, name, now + k, photo ? {} : { from }));
+      }
+      if (!perdidas.value.some((v) => v.id === l.id)) return; // a second tap
+      if (photos.length) await db.savePhotos(photos, made);
+    } catch {
+      avisoFotos.value = 'No hay sitio en el móvil para copiar sus fotos. La versión sigue por revisar.';
+      return;
+    }
+    anotar(...made);
     descartar(l);
   }
   function descartar(l: Loss) {
     perdidas.value = perdidas.value.filter((v) => v.id !== l.id);
     void db.dropLoss(l.id).catch(() => {});
+    soltarFotos(l.photos ?? []);
   }
   /// @}
 
@@ -632,12 +860,20 @@ export const useDatos = defineStore('datos', () => {
   }
 
   function listImages(drive: Drive): Promise<Map<string, DriveFile[]>> {
-    if (!imageFolder) return Promise.resolve(new Map());
-    imageList ??= drive.list(imageFolder.id).then((list) => {
-      void db.keepImages(new Set(list.keys())).catch(() => {});
-      return list;
-    });
+    imageList ??= (async () => {
+      const none = new Map<string, DriveFile[]>();
+      const own = imageFolder ? await drive.list(imageFolder.id) : none;
+      // The copy to try things in has no images of its own: the real ones are only read.
+      const real = modo.value === 'pruebas' ? await realImages(drive).catch(() => none) : none;
+      const all = new Map([...real, ...own]);
+      void db.keepImages(new Set(all.keys())).catch(() => {});
+      return all;
+    })();
     return imageList;
+  }
+  async function realImages(drive: Drive) {
+    const [folder] = await drive.folders('images', (await drive.findRoot()).id);
+    return folder ? drive.list(folder.id) : new Map<string, DriveFile[]>();
   }
 
   /// An address for an image, or empty if it is neither here nor in Drive.
@@ -660,6 +896,14 @@ export const useDatos = defineStore('datos', () => {
       urls.set(name, { md5, url });
       return url;
     };
+    const pic = ops.value.get(picKey(name));
+    // A copy still to be made is the same picture.
+    if (pic?.kind === 'pic' && pic.from && !pic.ready) return findImage(pic.from);
+    if (soloAqui.value.has(name)) {
+      const own = urls.get(name)?.url;
+      const photo = own ? undefined : await db.photo(name);
+      if (own || photo) return own ?? show('', photo!.type, photo!.data);
+    }
     let there: DriveFile | undefined;
     let drive: Drive | null = null;
     if (conectado.value) {
@@ -696,6 +940,7 @@ export const useDatos = defineStore('datos', () => {
     seguimientoEditable, coleccionesEditable, eventosEditable, escribibles, permitidos,
     eventoBruto, bloqueo, crearEvento, cambiarEvento, marcarTarea, borrarEvento, permitirCalendario,
     bruta, crearNota, cambiarNota, borrarNota,
+    sinSubir, soloAqui, preparando, avisoFotos, anadirFotos, quitarFoto,
     sesionBruta, iniciarSesion, pausarSesion, reanudarSesion, detenerSesion, cerrarSesion,
     cambiarSesion, crearSesion, borrarSesion, cambiarElemento, cambiarEstado,
     cambiarModo, resolverCuenta,

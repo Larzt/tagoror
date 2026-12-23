@@ -8,7 +8,7 @@ import { useDatos } from '../stores/datos';
 import EditorNota from '../ui/EditorNota.vue';
 import Estado from '../ui/Estado.vue';
 import Icono from '../ui/Icono.vue';
-import Imagen from '../ui/Imagen.vue';
+import Imagenes from '../ui/Imagenes.vue';
 import { enlace } from '../ui/ruta';
 import { hoy } from '../ui/tiempo';
 
@@ -101,22 +101,7 @@ const hechas = computed(() => nota.value?.items.filter((i) => i.done).length ?? 
           <Icono nombre="enlace" :lado="20" /><span>{{ l.label || l.url }}</span>
         </component>
       </section>
-      <section v-if="nota.images.length">
-        <h2 class="rotulo">IMÁGENES</h2>
-        <div class="imagenes">
-          <Imagen v-for="(n, k) in nota.images" :key="n" :nombre="n" :alt="`Imagen ${k + 1}`">
-            <p>
-              {{
-                datos.modo === 'pruebas'
-                  ? 'Las imágenes no se copian a la carpeta de pruebas.'
-                  : datos.conectado
-                    ? 'Cargando imagen…'
-                    : 'Conecta con Drive para ver esta imagen.'
-              }}
-            </p>
-          </Imagen>
-        </div>
-      </section>
+      <Imagenes :nota="nota" />
     </main>
     <main v-else><p class="vacio">Esta nota ya no existe.</p></main>
   </div>
@@ -244,27 +229,6 @@ li svg {
 .enlace span {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.imagenes {
-  display: grid;
-  gap: 10px;
-  padding-top: 6px;
-}
-.imagenes img {
-  width: 100%;
-  border-radius: 12px;
-}
-.imagenes p {
-  margin: 0;
-  min-height: 118px;
-  display: grid;
-  place-items: center;
-  padding: 12px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--soft);
-  font-size: 14px;
-  text-align: center;
 }
 .markdown {
   font-size: 16px;

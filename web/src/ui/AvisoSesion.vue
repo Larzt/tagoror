@@ -43,6 +43,7 @@ const cambios = (n: number) => (n === 1 ? '1 cambio' : `${n} cambios`);
     Modo de pruebas: ves y cambias la copia de Tagoror-pruebas, no tus datos.
   </p>
   <p v-if="datos.error" class="error" role="alert">{{ datos.error }}</p>
+  <p v-if="datos.avisoFotos" class="error" role="alert">{{ datos.avisoFotos }}</p>
   <p v-for="a in datos.avisos" :key="a" class="error" role="alert">
     {{ a }} Se ve lo último que se pudo leer.
   </p>

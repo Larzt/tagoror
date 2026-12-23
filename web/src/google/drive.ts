@@ -1,5 +1,5 @@
 /// Access to the Tagoror folder in Drive. The desktop app creates that folder when
-/// it is missing; this one never does, and it only writes through push.ts.
+/// it is missing; this one never does, and it only writes through push.ts and photos.ts.
 
 import { isObject, type Json } from '../model/json';
 
@@ -9,6 +9,8 @@ const FILE_FIELDS = 'id,name,md5Checksum,modifiedTime,mimeType';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 export const ROOT_FOLDER = 'Tagoror';
 const TIMEOUT_MS = 60_000;
+/// A photo on a bad connection.
+const UPLOAD_MS = 180_000;
 
 export type DriveErrorCode =
   | 'token-caducado'
@@ -18,7 +20,9 @@ export type DriveErrorCode =
   | 'varias-carpetas'
   | 'falta-archivo'
   | 'archivo-repetido'
-  | 'json-ilegible';
+  | 'json-ilegible'
+  | 'ya-existe'
+  | 'drive-lleno';
 
 export class DriveError extends Error {
   constructor(readonly code: DriveErrorCode, detail = '') {
@@ -35,6 +39,12 @@ export interface DriveFile {
   mimeType?: string;
 }
 
+/// A body that is not JSON.
+interface Raw {
+  body: Blob;
+  type: string;
+}
+
 export class Drive {
   constructor(
     private readonly token: string,
@@ -49,10 +59,10 @@ export class Drive {
     return String(user.emailAddress ?? user.displayName ?? '');
   }
 
-  /// Folders of the root with this name; Drive allows several.
-  folders(name: string): Promise<DriveFile[]> {
+  /// Folders with this name; Drive allows several.
+  folders(name: string, parent = 'root'): Promise<DriveFile[]> {
     return this.query(
-      `name = '${name}' and mimeType = '${FOLDER_MIME}' and 'root' in parents and trashed = false`,
+      `name = '${name}' and mimeType = '${FOLDER_MIME}' and '${parent}' in parents and trashed = false`,
     );
   }
 
@@ -104,19 +114,52 @@ export class Drive {
     return now as unknown as DriveFile;
   }
 
-  async createFolder(name: string): Promise<DriveFile> {
+  async createFolder(name: string, parent?: string): Promise<DriveFile> {
     return (await this.json('/files', { fields: FILE_FIELDS }, 'POST', {
       name,
       mimeType: FOLDER_MIME,
+      ...(parent && { parents: [parent] }),
     })) as unknown as DriveFile;
   }
 
   /// Copied by Drive itself, byte by byte; the original is not touched.
-  async copy(file: DriveFile, name: string, folderId: string): Promise<void> {
-    await this.json(`/files/${encodeURIComponent(file.id)}/copy`, { fields: 'id' }, 'POST', {
+  async copy(file: DriveFile, name: string, folderId: string, id?: string): Promise<DriveFile> {
+    const url = `/files/${encodeURIComponent(file.id)}/copy`;
+    return (await this.json(url, { fields: FILE_FIELDS }, 'POST', {
       name,
       parents: [folderId],
-    });
+      ...(id && { id }),
+    })) as unknown as DriveFile;
+  }
+
+  /// An id for a file still to be made. Asking twice for the same one makes it once: the
+  /// second time it is 'ya-existe', also when the first answer never arrived.
+  async newId(): Promise<string> {
+    const { ids } = await this.json('/files/generateIds', { count: '1', space: 'drive' });
+    if (!Array.isArray(ids) || typeof ids[0] !== 'string')
+      throw new DriveError('google-error', 'sin identificador');
+    return ids[0];
+  }
+
+  /// A new file, whole or not at all.
+  async create(
+    file: { id: string; name: string; type: string; data: ArrayBuffer },
+    folderId: string,
+  ): Promise<DriveFile> {
+    const { id, name, type, data } = file;
+    const mark = `tagoror-${id}`;
+    const about = JSON.stringify({ id, name, mimeType: type, parents: [folderId] });
+    const body = new Blob([
+      `--${mark}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${about}\r\n`,
+      `--${mark}\r\nContent-Type: ${type}\r\n\r\n`,
+      data,
+      `\r\n--${mark}--`,
+    ]);
+    const params = { uploadType: 'multipart', fields: FILE_FIELDS };
+    return (await this.json(`${UPLOAD}/files`, params, 'POST', {
+      body,
+      type: `multipart/related; boundary=${mark}`,
+    })) as unknown as DriveFile;
   }
 
   /// Replaces the content. Only push.ts calls it, with something already merged.
@@ -149,7 +192,7 @@ export class Drive {
     path: string,
     params: Record<string, string>,
     method = 'GET',
-    body?: Json,
+    body?: Json | Raw,
   ): Promise<Json> {
     const value: unknown = await this.get(path, params, (r) => r.json(), method, body);
     if (!isObject(value)) throw new DriveError('google-error', 'respuesta inesperada');
@@ -162,27 +205,30 @@ export class Drive {
     params: Record<string, string>,
     read: (r: Response) => Promise<T>,
     method = 'GET',
-    body?: Json,
+    body?: Json | Raw,
   ): Promise<T> {
     let response: Response;
+    const raw = body?.body instanceof Blob ? (body as Raw) : undefined;
     try {
       response = await this.fetcher(`${path.startsWith('/') ? API : ''}${path}?${new URLSearchParams(params)}`, {
         method,
         headers: {
           Authorization: `Bearer ${this.token}`,
-          ...(body ? { 'Content-Type': 'application/json; charset=UTF-8' } : {}),
+          ...(body ? { 'Content-Type': raw?.type ?? 'application/json; charset=UTF-8' } : {}),
         },
-        body: body && JSON.stringify(body, null, 4),
+        body: raw?.body ?? (body && JSON.stringify(body, null, 4)),
         cache: 'no-store',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(raw ? UPLOAD_MS : TIMEOUT_MS),
       });
       if (response.ok) return await read(response);
     } catch {
       throw new DriveError('sin-conexion');
     }
     if (response.status === 401) throw new DriveError('token-caducado');
+    if (response.status === 409) throw new DriveError('ya-existe');
     const answer: unknown = await response.json().catch(() => null);
     const error = isObject(answer) && isObject(answer.error) ? answer.error : {};
+    if (JSON.stringify(error).includes('storageQuotaExceeded')) throw new DriveError('drive-lleno');
     throw new DriveError('google-error', String(error.message ?? response.status));
   }
 }

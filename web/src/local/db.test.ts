@@ -16,6 +16,7 @@ describe('caché local', () => {
       meta: { account: 'a@example.com', readAt: 5 },
       ops: [],
       losses: [],
+      photos: [],
     });
   });
 
@@ -66,6 +67,41 @@ describe('caché local', () => {
     expect((await db.load()).losses).toEqual([]);
   });
 
+  it('guarda la foto y su cambio a la vez, y al subir pasa a ser una copia más', async () => {
+    const op = { key: 'g:a-1.jpg', kind: 'pic', updated: 1, sent: 0, ready: false } as Op;
+    const data = new Uint8Array([1, 2, 3]).buffer;
+    await db.savePhotos([{ name: 'a-1.jpg', type: 'image/jpeg', data }], [op]);
+    expect(await db.load()).toMatchObject({ ops: [op], photos: ['a-1.jpg'] });
+    expect(await db.photoSizes()).toEqual({ count: 1, bytes: 3 });
+    await db.keepImages(new Set());
+    await db.renamePhoto(op, { ...op, key: 'g:a-2.jpg' }, 'a-1.jpg', 'a-2.jpg');
+    expect(await db.load()).toMatchObject({ ops: [{ key: 'g:a-2.jpg' }], photos: ['a-2.jpg'] });
+    expect(new Uint8Array((await db.photo('a-2.jpg'))!.data)).toEqual(new Uint8Array([1, 2, 3]));
+    await db.photoArrived({ ...op, key: 'g:a-2.jpg' }, 'a-2.jpg', 'md5');
+    expect((await db.load()).photos).toEqual([]);
+    expect(await db.image('a-2.jpg')).toMatchObject({ md5: 'md5', type: 'image/jpeg' });
+  });
+
+  it('sin sitio, suelta las descargadas; y si aun así no cabe, no guarda ni la foto ni el cambio', async () => {
+    const op = { key: 'g:a-1.jpg', kind: 'pic', updated: 1, sent: 0 } as Op;
+    const one = { name: 'a-1.jpg', type: 'image/jpeg', data: new ArrayBuffer(2) };
+    const real = IDBObjectStore.prototype.put;
+    let room = 1;
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, v: unknown, k?: IDBValidKey) {
+      if (this.name === 'photos' && room-- > 0) throw new DOMException('lleno', 'QuotaExceededError');
+      return k === undefined ? real.call(this, v) : real.call(this, v, k);
+    });
+    await db.saveImage(picture('x.png'));
+    await db.savePhotos([one], [op]);
+    expect(await db.image('x.png')).toBeUndefined();
+    expect((await db.load()).photos).toEqual(['a-1.jpg']);
+    await db.clear();
+    room = 9;
+    await expect(db.savePhotos([one], [op])).rejects.toMatchObject({ name: 'QuotaExceededError' });
+    expect(await db.load()).toMatchObject({ photos: [], ops: [] });
+    put.mockRestore();
+  });
+
   it('actualiza la base de la fase 2 sin perder lo guardado', async () => {
     await db.load();
     vi.resetModules();
@@ -88,6 +124,7 @@ describe('caché local', () => {
       meta: { account: 'a', readAt: 1 },
       ops: [],
       losses: [],
+      photos: [],
     });
     vi.unstubAllGlobals();
   });

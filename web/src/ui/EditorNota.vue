@@ -14,6 +14,9 @@ const type = String(base.type);
 const draft = reactive(draftOf(base));
 const nuevo = ref('');
 const confirmando = ref(false);
+const fotos = computed(
+  () => datos.notas.find((n) => n.id === props.id)?.images.filter((i) => datos.soloAqui.has(i)).length ?? 0,
+);
 const conFecha = type === 'check' || type === 'reminder';
 const conTexto = computed(() => !['check', 'voice'].includes(type) || !!base.body);
 
@@ -111,7 +114,12 @@ onBeforeUnmount(() => {
       Borrar nota
     </button>
     <section v-else class="tarjeta">
-      <p class="texto">Se borrará también en el ordenador.</p>
+      <p class="texto">
+        Se borrará también en el ordenador.
+        <strong v-if="fotos">
+          {{ fotos === 1 ? 'Tiene una foto que solo está en este móvil: se perderá.' : `Tiene ${fotos} fotos que solo están en este móvil: se perderán.` }}
+        </strong>
+      </p>
       <div class="botones">
         <button class="secundario" @click="confirmando = false">Conservar</button>
         <button class="secundario peligro" @click="borrar">Borrar</button>

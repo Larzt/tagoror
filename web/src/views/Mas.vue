@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watchEffect } from 'vue';
+import { photoSizes } from '../local/db';
 import { upcoming } from '../model/birthdays';
 import { dayOf, relativeDay, timeLabel } from '../model/dates';
 import { countdown, isRunning, remaining, timerState } from '../model/timers';
@@ -21,6 +22,15 @@ const TITLES: Record<string, string> = {
 };
 const datos = useDatos();
 const confirmando = ref(false);
+/// What the photos that are only here take.
+const ocupan = ref('');
+watchEffect(async () => {
+  const n = datos.soloAqui.size;
+  if (props.pagina !== 'sincronizacion' || !n) return void (ocupan.value = '');
+  const { bytes } = await photoSizes().catch(() => ({ bytes: 0 }));
+  const size = bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1).replace('.', ',')} MB`;
+  ocupan.value = `${n}, ${size}`;
+});
 /// The mode waiting for a yes.
 const activando = ref<Modo | null>(null);
 const MODOS: { id: Modo; nombre: string; detalle: string }[] = [
@@ -146,6 +156,7 @@ async function olvidar() {
           <dt>Cuenta</dt><dd>{{ datos.cuenta || 'ninguna' }}</dd>
           <dt>Leído</dt><dd>{{ leido }}</dd>
           <dt>Sin subir</dt><dd>{{ datos.pendientes || 'nada' }}</dd>
+          <template v-if="ocupan"><dt>Fotos solo aquí</dt><dd>{{ ocupan }}</dd></template>
         </dl>
         <button
           v-if="datos.conectado"

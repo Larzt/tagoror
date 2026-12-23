@@ -27,12 +27,20 @@ export interface CachedImage {
   data: ArrayBuffer;
 }
 
+/// A photo added here whose file is not in Drive yet: maybe the only copy there is. The
+/// bytes never change: a computer that found others under the same name would upload its own.
+export interface Photo {
+  name: string;
+  type: string;
+  data: ArrayBuffer;
+}
+
 const NAME = 'tagoror';
-/// 3: changes to more than notes. 4: the versions that lost. A page still running the
+/// 3: changes to more than notes. 4: the versions that lost. 5: photos. A page still running the
 /// previous version would drop them without a word, so it must not open this.
-const VERSION = 4;
+const VERSION = 5;
 const BLOCKED_MS = 3000;
-const STORES = ['files', 'images', 'meta', 'ops', 'losses'];
+const STORES = ['files', 'images', 'meta', 'ops', 'losses', 'photos'];
 
 const done = (tx: IDBTransaction) =>
   new Promise<void>((resolve, reject) => {
@@ -58,6 +66,7 @@ function open(): Promise<IDBDatabase> {
       }
       if (!base.objectStoreNames.contains('ops')) base.createObjectStore('ops', { keyPath: 'key' });
       if (!base.objectStoreNames.contains('losses')) base.createObjectStore('losses', { keyPath: 'id' });
+      if (!base.objectStoreNames.contains('photos')) base.createObjectStore('photos', { keyPath: 'name' });
     };
     request.onsuccess = () => {
       // iOS closes it behind the app's back after a while in the background.
@@ -91,15 +100,18 @@ export async function load(): Promise<{
   meta: Meta | undefined;
   ops: Op[];
   losses: Loss[];
+  /// Their names.
+  photos: string[];
 }> {
-  const tx = (await open()).transaction(['files', 'meta', 'ops', 'losses']);
-  const [files, meta, ops, losses] = await Promise.all([
+  const tx = (await open()).transaction(['files', 'meta', 'ops', 'losses', 'photos']);
+  const [files, meta, ops, losses, photos] = await Promise.all([
     result(tx.objectStore('files').getAll() as IDBRequest<Cached[]>),
     result(tx.objectStore('meta').get('meta') as IDBRequest<Meta | undefined>),
     result(tx.objectStore('ops').getAll() as IDBRequest<Op[]>),
     result(tx.objectStore('losses').getAll() as IDBRequest<Loss[]>),
+    result(tx.objectStore('photos').getAllKeys() as IDBRequest<string[]>),
   ]);
-  return { files, meta, ops, losses };
+  return { files, meta, ops, losses, photos };
 }
 
 /// All or nothing. `replace` first empties what belonged to another account or
@@ -146,6 +158,62 @@ export async function keepImages(names: ReadonlySet<string>): Promise<void> {
   const store = tx.objectStore('images');
   for (const key of await result(store.getAllKeys())) if (!names.has(String(key))) store.delete(key);
   await done(tx);
+}
+
+/// Photos and the changes that add them: both or neither. Without room, what can be
+/// downloaded again makes way.
+export async function savePhotos(photos: Photo[], ops: Op[]): Promise<void> {
+  const write = async () => {
+    const tx = (await open()).transaction(['photos', 'ops'], 'readwrite');
+    const end = done(tx);
+    for (const p of photos) tx.objectStore('photos').put(p);
+    for (const op of ops) tx.objectStore('ops').put(op);
+    await end;
+  };
+  try {
+    await write();
+  } catch {
+    const tx = (await open()).transaction('images', 'readwrite');
+    tx.objectStore('images').clear();
+    await done(tx);
+    await write();
+  }
+}
+export async function photo(name: string): Promise<Photo | undefined> {
+  return result((await open()).transaction('photos').objectStore('photos').get(name));
+}
+/// Its file is in Drive: the bytes are now a copy like any other.
+export async function photoArrived(op: Op, name: string, md5: string): Promise<void> {
+  const tx = (await open()).transaction(['photos', 'images', 'ops'], 'readwrite');
+  const end = done(tx);
+  tx.objectStore('ops').put(op);
+  const kept = await result(tx.objectStore('photos').get(name) as IDBRequest<Photo | undefined>);
+  if (kept) tx.objectStore('images').put({ ...kept, md5 });
+  tx.objectStore('photos').delete(name);
+  await end;
+}
+/// Under another name, with its change, before anything was uploaded.
+export async function renamePhoto(from: Op, to: Op, oldName: string, name: string): Promise<void> {
+  const tx = (await open()).transaction(['photos', 'ops'], 'readwrite');
+  const end = done(tx);
+  const kept = await result(tx.objectStore('photos').get(oldName) as IDBRequest<Photo | undefined>);
+  if (kept) tx.objectStore('photos').put({ ...kept, name });
+  tx.objectStore('photos').delete(oldName);
+  tx.objectStore('ops').delete(from.key);
+  tx.objectStore('ops').put(to);
+  await end;
+}
+export async function dropPhotos(names: string[]): Promise<void> {
+  if (!names.length) return;
+  const tx = (await open()).transaction('photos', 'readwrite');
+  for (const name of names) tx.objectStore('photos').delete(name);
+  await done(tx);
+}
+/// How many there are, and what they take.
+export async function photoSizes(): Promise<{ count: number; bytes: number }> {
+  const store = (await open()).transaction('photos').objectStore('photos');
+  const all = await result(store.getAll() as IDBRequest<Photo[]>);
+  return { count: all.length, bytes: all.reduce((sum, p) => sum + p.data.byteLength, 0) };
 }
 
 export async function clear(): Promise<void> {

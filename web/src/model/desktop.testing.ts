@@ -1,4 +1,4 @@
-import { isObject, type Json, num, objects } from './json';
+import { isObject, type Json, num, objects, strings } from './json';
 import { COLLECTIONS, EVENTS, NOTES, type Prefix, TRACKING } from './merge';
 
 /// The desktop's side of the sync, for the tests: a pass of SyncEngine (list, download
@@ -8,7 +8,7 @@ import { COLLECTIONS, EVENTS, NOTES, type Prefix, TRACKING } from './merge';
 /// not part of the app.
 
 export type Files = Record<string, string>;
-const FIELDS = ['id', 'title', 'task', 'due', 'dueAtMs', 'repeat', 'fired', 'updated'];
+const FIELDS = ['id', 'title', 'task', 'due', 'dueAtMs', 'repeat', 'fired', 'images', 'imagesHidden', 'updated'];
 /// Where each thing keeps its words.
 export const WORDS: Record<Prefix, string> = { n: 'title', s: 'task', i: 'title', e: 'title' };
 const WEEK = 7 * 86_400_000;
@@ -58,6 +58,12 @@ export class Desktop {
     const rang = n.repeat === 'weekly' ? { dueAtMs: at + weeks * WEEK, fired: false } : { fired: true };
     this.lists.n = this.notes.map((v) => (v === n ? { ...n, ...rang, updated: now } : v));
     return true;
+  }
+  /// NoteCard::addImages() and «Quitar imagen».
+  images(id: string, change: (names: string[]) => string[], now: number) {
+    this.lists.n = this.notes.map((n) =>
+      n.id === id ? { ...n, images: change(strings(n.images)), imagesHidden: false, updated: now } : n,
+    );
   }
   remove(id: string, now: number, kind: Prefix = 'n') {
     this.lists[kind] = this.lists[kind].filter((n) => n.id !== id);

@@ -70,7 +70,11 @@ export const deleteEvent = (old: Json, there: Json | undefined, now: number, las
 });
 export const patchNote = (note: Json, patch: Json, now: number, last?: Op) =>
   patchElement('n', note, patch, now, last);
-export const deleteNote = (note: Json, now: number, last?: Op) => deleteElement('n', note, now, last);
+/// `own` are the images of the note that were added here.
+export const deleteNote = (note: Json, now: number, last?: Op, own: string[] = []): Del => ({
+  ...deleteElement('n', note, now, last),
+  ...(own.length && { own }),
+});
 
 export interface NewNote {
   type: Exclude<NoteType, 'voice'>;

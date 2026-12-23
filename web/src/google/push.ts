@@ -1,8 +1,8 @@
-import { aboutToWrite, applyOps, filesOf, isMarked, learn, type Loss, NOTES, type Op, type Put, replaced, sameContent, type World } from '../model/merge';
+import { aboutToWrite, applyOps, filesOf, isMarked, learn, type Loss, NOTES, type Op, type Pic, type Put, replaced, sameContent, type World } from '../model/merge';
 import { type Drive, DriveError, type DriveFile, ROOT_FOLDER } from './drive';
 import { type Cached, FILES, readFile } from './pull';
 
-/// The only code that writes to Drive.
+/// The only code that writes the synced files. The photos are in photos.ts.
 
 export const TEST_FOLDER = 'Tagoror-pruebas';
 export const BACKUP_FOLDER = 'Tagoror-copias';
@@ -24,7 +24,7 @@ export interface Pushed {
 /// What the phone has to keep, as it happens: the app may be closed at any moment.
 export interface Keep {
   /// Before writing: what these changes are about to be written as.
-  writing?: (ops: Put[]) => Promise<void>;
+  writing?: (ops: (Put | Pic)[]) => Promise<void>;
   /// What somebody else had really changed, and has been replaced.
   replaced?: (losses: Loss[]) => void;
 }
@@ -54,7 +54,7 @@ export async function pushChanges(
   const usable = (name: string) => files.has(name) && read.has(name);
   let ops = batch.filter((op) => filesOf(op).every(usable));
   let copied = false;
-  const prepare = async (about: Put[]) => {
+  const prepare = async (about: (Put | Pic)[]) => {
     if (!copied) await beforeWriting();
     copied = true;
     if (!about.length) return;
@@ -71,7 +71,7 @@ export async function pushChanges(
       const world = worldOf(out.files);
       ops = learn(ops, world);
       for (const op of ops) out.learned.set(op.key, op);
-      return name === NOTES ? ops : ops.filter((op) => op.kind === 'put' || isMarked(world, op));
+      return name === NOTES ? ops : ops.filter((op) => op.kind !== 'del' || isMarked(world, op));
     };
     try {
       if (await pushFile(drive, files.get(name)!, out.files, mine, prepare, keep.replaced ?? (() => {}))) out.confirmed.add(name);
@@ -96,7 +96,7 @@ async function pushFile(
   file: DriveFile,
   seen: Map<string, Cached>,
   ops: () => Op[],
-  prepare: (about: Put[]) => Promise<void>,
+  prepare: (about: (Put | Pic)[]) => Promise<void>,
   onReplaced: (losses: Loss[]) => void,
 ): Promise<boolean> {
   const { name } = file;
