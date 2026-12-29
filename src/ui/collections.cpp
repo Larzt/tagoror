@@ -1139,14 +1139,10 @@ void CollectionsView::refreshTabs() {
     if (!c) return;
     // Rebuilt only when the states change; otherwise relabelled, so the focus
     // stays on the tab it was on.
-    // The state in progress first, as the design has it (Leyendo, Pendientes,
-    // Leídos): it is what the page opens on. The rest in their order.
+    // In the order set in Editar, the state in progress included.
     QStringList ids;
     if (m_wide) ids << QString();   // Todos
-    const QString inProgress = c->inProgressState();
-    if (!inProgress.isEmpty()) ids << inProgress;
-    for (const CollectionState &s : c->states)
-        if (s.id != inProgress) ids << s.id;
+    for (const CollectionState &s : c->states) ids << s.id;
     QStringList have;
     for (const CountTab *t : m_tabs) have << t->stateId;
     if (ids != have) {
@@ -1158,9 +1154,13 @@ void CollectionsView::refreshTabs() {
         for (const QString &id : ids) {
             auto *t = new CountTab(id);
             connect(t, &QToolButton::clicked, this, [this, id] {
+                // Another tab starts with nothing selected.
+                const bool cleared = m_tab != id && !m_selected.isEmpty();
+                if (cleared) m_selected.clear();
                 m_tab = id;
                 refreshTabs();
                 refreshBody();
+                if (cleared && m_wide) refreshDetail();
             });
             m_tabsLayout->addWidget(t);
             m_tabs << t;
@@ -1226,11 +1226,14 @@ void CollectionsView::refreshBody() {
         });
         m_list->addWidget(sectionRow(filterText(*c), clear));
     }
+    const QString selected = m_selected;
     if (m_wide) fillGrid(m_list, *c, visible(*c, m_tab));
     else if (c->isInProgress(m_tab)) fillInProgress(m_list, *c, m_tab);
     else if (c->isFinal(m_tab)) fillFinished(m_list, *c, m_tab);
     else fillList(m_list, *c, m_tab);
     m_list->addStretch();
+    // What was selected is no longer in the list: the detail lets go of it too.
+    if (m_selected != selected) refreshDetail();
 }
 
 /// What a row says under its stones, after the sort: the year, when it was
@@ -2199,9 +2202,11 @@ void CollectionsView::fillGrid(QVBoxLayout *col, const Collection &c, const QLis
         }
         return;
     }
-    if (m_selected.isEmpty() || !std::any_of(items.begin(), items.end(),
-                                             [this](const CollectionItem *i) { return i->id == m_selected; }))
-        m_selected = items.first()->id;
+    // Never picks one by itself: only what was clicked is selected, and only
+    // while it is in the list.
+    if (std::none_of(items.begin(), items.end(),
+                     [this](const CollectionItem *i) { return i->id == m_selected; }))
+        m_selected.clear();
 
     if (!m_grid) {
         for (int i = 0; i < items.size(); ++i) {

@@ -96,6 +96,16 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="1.3.17" date="2026-12-29">
+      <description>
+        <p>Collections: the tabs follow the order set for the states, and
+           changing tab no longer marks one item while the detail shows
+           another.</p>
+        <p>WebDAV: changing the server or the user asks for the password again
+           instead of sending the old one to the new server.</p>
+        <p>Google can be disconnected from the Google Calendar settings.</p>
+      </description>
+    </release>
     <release version="1.3.16" date="2026-12-16">
       <description>
         <p>Collections: finished items are rated from 1 (didn't like it at all)

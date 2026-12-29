@@ -4,6 +4,24 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.17] — 2026-12-29
+
+### Fixed
+
+- **Colecciones: the tabs follow the order set in *Editar*.** The state in
+  progress (*Leyendo*) was always shown first, wherever it had been placed.
+- **Colecciones: changing tab leaves nothing selected.** The wide mode marked
+  the first item of the new tab while the detail still showed the previous
+  one. Now only what is clicked is selected, and the detail empties when a
+  search, a filter or a change of state takes that item out of the list.
+- **WebDAV: changing the server or the user asks for the password again.**
+  Saving with the password left empty kept the old one and sent it to the new
+  server, unencrypted too when going from https to http.
+- **Google can be disconnected from the Google Calendar settings.** The button
+  only appeared after choosing Google Drive as the destination, which started
+  uploading the data. It now says beforehand what else gets disconnected, and
+  disconnecting during a sync no longer leaves it waiting for Calendar.
+
 ## [1.3.16] — 2026-12-16
 
 ### Changed
