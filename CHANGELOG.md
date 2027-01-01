@@ -4,6 +4,24 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.19] — 2027-01-01
+
+### Added
+
+- **Colecciones: a sorted list is split under headings.** Each saga, author,
+  decade, month, initial, priority or rating has its name, how many items it
+  has and a line, in the grid and in the lists. In the grid, short groups share
+  a line.
+- **Colecciones: the sidebar's blocks can be collapsed** by clicking their
+  title, and stay that way. The value being filtered by remains in sight.
+
+### Changed
+
+- **Colecciones: the wide mode also says on top what is being filtered**, with
+  *Quitar el filtro*.
+- **Sagas: "Dune, libro 3" counts as *Dune***, number 3, without the word for
+  the number. Also with *vol.*, *tomo*, *parte* and the like.
+
 ## [1.3.18] — 2027-01-01
 
 ### Added

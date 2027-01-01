@@ -483,6 +483,13 @@ FieldValue splitField(const QString &value) {
     if (m.hasMatch()) {
         out.group = m.captured(1);
         out.number = m.captured(2).replace(',', '.').toDouble();
+        // "Dune, libro 3": the word for the number is not part of the name. Only
+        // after punctuation, as "El libro 2" may well be one.
+        static const QRegularExpression word(
+            QStringLiteral("\\s*[,;:(\\[·–—-]\\s*(?:libro|book|volumen|volume|vol\\.?|tomo|parte|part|n[.º°]+|núm\\.?|no\\.)$"),
+            QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+        const QString name = QString(out.group).remove(word);
+        if (!name.isEmpty()) out.group = name;
     }
     return out;
 }

@@ -862,6 +862,12 @@ const QHash<QString, QString> &table() {
         {"Buscar etiqueta…", "Search tags…"},
         // 1.3.18: filtering by a field of the user's own (Saga).
         {"Ver todo", "Show all"},
+        // The headings of a sorted list, and the sidebar's blocks.
+        {"Sin %1", "No %1"},
+        {"Sin año", "No year"},
+        {"Sin fecha de fin", "No finish date"},
+        {"Plegar", "Collapse"},
+        {"Desplegar", "Expand"},
         {"Buscar…", "Search…"},
         {"Nombre de la etiqueta", "Tag name"},
         {"En 1 elemento", "On 1 item"},

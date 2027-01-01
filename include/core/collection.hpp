@@ -283,7 +283,8 @@ void remapTags(const QList<CollectionItem *> &items, const QString &collectionId
                const QHash<QString, QString> &byLower);
 /// 1.3.18: a value of one of the user's own fields, split into the group it
 /// belongs to and its place in it: "Mistborn 2", "Mistborn #2", "Mistborn, 2"
-/// and "Mistborn (2)" are all the second of Mistborn.
+/// and "Mistborn (2)" are all the second of Mistborn, and so are "Mistborn,
+/// libro 2" and "Mistborn (vol. 2)".
 struct FieldValue {
     QString group;            ///< "Mistborn"; empty: nothing filled in.
     double number = -1;       ///< 2; -1: not numbered.

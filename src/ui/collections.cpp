@@ -657,6 +657,62 @@ private:
     ElidedLabel *m_name;
 };
 
+/// The title of a sidebar block, with the chevron that folds it.
+class SideHead : public QToolButton {
+public:
+    SideHead(const QString &title, bool open, QWidget *parent = nullptr) : QToolButton(parent) {
+        setObjectName("collSide");
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::TabFocus);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setFixedHeight(24);
+        setAccessibleName(title);
+        setToolTip(open ? L("Plegar") : L("Desplegar"));
+        auto *l = new QHBoxLayout(this);
+        l->setContentsMargins(4, 0, 8, 0);
+        l->setSpacing(6);
+        auto *name = new ElidedLabel(title.toUpper(), QColor(Theme::muted()));
+        name->setObjectName("pageSection");
+        name->setStyleSheet("padding: 0;");
+        name->setAttribute(Qt::WA_TransparentForMouseEvents);
+        l->addWidget(name, 1);
+        auto *chevron = new QLabel;
+        chevron->setPixmap(paintIcon(open ? "chevronUp" : "chevronDown", QColor(Theme::muted()), 12).pixmap(12, 12));
+        chevron->setAttribute(Qt::WA_TransparentForMouseEvents);
+        l->addWidget(chevron);
+    }
+};
+
+/// The heading of a run of items: the saga, author or decade they share, how
+/// many there are and a hairline as wide as the run.
+class GroupHead : public QWidget {
+public:
+    GroupHead(const QString &title, int count, bool first, QWidget *parent = nullptr) : QWidget(parent) {
+        setObjectName("collGroup");
+        setToolTip(title);
+        // Never asks for width: above a single tile, it elides.
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        auto *l = new QHBoxLayout(this);
+        l->setContentsMargins(2, first ? 2 : 14, 2, 6);
+        l->setSpacing(6);
+        m_name = new ElidedLabel(title, QColor(Theme::fg()));
+        m_name->setObjectName("collTitle");
+        l->addWidget(m_name, 1);
+        auto *n = new QLabel(QString::number(count));
+        n->setObjectName("meta");
+        l->addWidget(n);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.fillRect(QRect(0, height() - 1, width(), 1), QColor(255, 255, 255, 46));
+    }
+
+private:
+    ElidedLabel *m_name;
+};
+
 /// The wide mode's column edges (1.3.7): the hairline they always were, a few
 /// pixels wide to grab, in the accent while hovered or dragged.
 class SplitHandle : public QSplitterHandle {
@@ -818,6 +874,8 @@ CollectionsView::CollectionsView(const Theme &theme, QWidget *parent)
         m_sideWidth = qBound(kSideMin, settings.value("collections/sideWidth", 210).toInt(), kSideMax);
         m_detailWidth = qBound(kDetailMin, settings.value("collections/detailWidth", 300).toInt(), kDetailMax);
         m_detailHidden = settings.value("collections/detailHidden", false).toBool();
+        const QStringList closed = settings.value("collections/sideClosed").toStringList();
+        m_sideClosed = QSet<QString>(closed.begin(), closed.end());
     }
     connect(m_split, &QSplitter::splitterMoved, this, [this] {
         if (!m_wide) return;
@@ -1226,9 +1284,9 @@ void CollectionsView::refreshBody() {
     m_queueRows.clear();
     clearLayout(m_list);
     if (!c) return;
-    // Narrow there is no sidebar to show what filters: it goes on top, with
-    // the way out.
-    if (!m_wide && filtering()) {
+    // What filters goes on top, with the way out: narrow there is no sidebar to
+    // show it, and wide its row may be scrolled away.
+    if (filtering()) {
         auto *clear = textButton("noticeAction", L("Quitar el filtro"));
         connect(clear, &QToolButton::clicked, this, [this] { clearFilters(); });
         m_list->addWidget(sectionRow(filterText(*c), clear));
@@ -1241,6 +1299,70 @@ void CollectionsView::refreshBody() {
     m_list->addStretch();
     // What was selected is no longer in the list: the detail lets go of it too.
     if (m_selected != selected) refreshDetail();
+}
+
+QString CollectionsView::groupTitle(const Collection &c, const QString &stateId,
+                                    const CollectionItem *item) const {
+    const QString key = c.sortKey;
+    const bool finished = c.isFinal(stateId);
+    if (const CollectionField *f = c.customField(key)) {
+        const QString group = Coll::fieldOf(item, key).group;
+        return group.isEmpty() ? L("Sin %1").arg(f->name.trimmed().toLower()) : group;
+    }
+    if (key == Collection::kByPriority) {
+        if (finished) {
+            if (!c.has(Collection::kRating)) return QString();
+            return item->rating > 0 ? L(CollectionItem::ratingName(item->rating)) : L("Sin valorar");
+        }
+        if (!c.has(Collection::kPriority)) return QString();
+        return item->priority == 3 ? L("Prioridad alta") : item->priority == 2 ? L("Prioridad media") : L("Prioridad baja");
+    }
+    if (key == Collection::kByYear) {
+        if (!c.has(Collection::kYear)) return QString();
+        if (item->year <= 0) return L("Sin año");
+        // By decade: by year, nearly every book would have its own heading.
+        const int decade = item->year / 10 * 10;
+        return QString("%1–%2").arg(decade).arg(decade + 9);
+    }
+    if (key == Collection::kByAuthor) {
+        if (!c.has(Collection::kAuthor)) return QString();
+        const QString author = item->author.simplified();
+        return author.isEmpty() ? L("Sin %1").arg(L(c.authorLabel()).toLower()) : author;
+    }
+    if (key == Collection::kByTitle) {
+        for (const QChar ch : item->title) {   // past a "¿" or a quote
+            if (ch.isDigit()) break;
+            if (!ch.isLetter()) continue;
+            const QChar up = ch.toUpper();
+            // "Á" goes with the A, but Ñ is a letter of its own in Spanish.
+            if (up == QChar(0x00D1) && Lang::current() == Lang::Es) return QString(up);
+            return QString(up).normalized(QString::NormalizationForm_D).left(1);
+        }
+        return QStringLiteral("#");
+    }
+    const qint64 ms = finished ? item->finishedMs : item->addedMs;
+    if (ms <= 0) return finished ? L("Sin fecha de fin") : L("Sin fecha");
+    const QString month = Lang::locale().toString(QDateTime::fromMSecsSinceEpoch(ms).date(), "MMMM yyyy");
+    return month.left(1).toUpper() + month.mid(1);
+}
+
+QList<CollectionsView::Group> CollectionsView::groups(const Collection &c, const QString &stateId,
+                                                      const QList<CollectionItem *> &items) const {
+    QList<Group> out;
+    QHash<QString, int> index;
+    for (CollectionItem *i : items) {
+        const QString title = groupTitle(c, stateId, i);
+        // Without case, and into the one there is even if not the last: two
+        // authors with the same surname come interleaved.
+        const QString key = title.toLower();
+        auto it = index.constFind(key);
+        if (it == index.constEnd()) {
+            it = index.insert(key, int(out.size()));
+            out.append({title, {}});
+        }
+        out[*it].items << i;
+    }
+    return out;
 }
 
 /// What a row says under its stones, after the sort: the year, when it was
@@ -1384,17 +1506,21 @@ void CollectionsView::fillList(QVBoxLayout *col, const Collection &c, const QStr
     // first, and with nothing filtered out.
     const bool handOrder = queue && c.sortKey == Collection::kByPriority && !c.sortAscending &&
                            m_search.isEmpty() && !filtering();
-    for (int i = 0; i < items.size(); ++i) {
-        Row *r = row(c, items.at(i), i + 1, metaFor(c, items.at(i)), queue, false);
-        if (r->grip) {
-            r->grip->active = handOrder;
-            r->grip->setToolTip(handOrder ? L("Arrastra para ordenar la cola")
-                                          : L("Ordena por prioridad para mover a mano"));
-            r->grip->moved = [this, r](const QPoint &at) { dragRowTo(r, at); };
-            r->grip->finished = [this, r] { endRowDrag(r); };
-            m_queueRows << r;
+    int number = 0;
+    for (const Group &g : groups(c, stateId, items)) {
+        if (!g.title.isEmpty()) col->addWidget(new coll::GroupHead(g.title, int(g.items.size()), number == 0));
+        for (CollectionItem *item : g.items) {
+            Row *r = row(c, item, ++number, metaFor(c, item), queue, false);
+            if (r->grip) {
+                r->grip->active = handOrder;
+                r->grip->setToolTip(handOrder ? L("Arrastra para ordenar la cola")
+                                              : L("Ordena por prioridad para mover a mano"));
+                r->grip->moved = [this, r](const QPoint &at) { dragRowTo(r, at); };
+                r->grip->finished = [this, r] { endRowDrag(r); };
+                m_queueRows << r;
+            }
+            col->addWidget(r);
         }
-        col->addWidget(r);
     }
 }
 
@@ -1614,7 +1740,12 @@ void CollectionsView::fillFinished(QVBoxLayout *col, const Collection &c, const 
         col->addWidget(none);
         return;
     }
-    for (CollectionItem *i : items) col->addWidget(row(c, i, 0, metaFor(c, i), false, true));
+    bool first = true;
+    for (const Group &g : groups(c, stateId, items)) {
+        if (!g.title.isEmpty()) col->addWidget(new coll::GroupHead(g.title, int(g.items.size()), first));
+        first = false;
+        for (CollectionItem *i : g.items) col->addWidget(row(c, i, 0, metaFor(c, i), false, true));
+    }
 }
 
 void CollectionsView::addPages(CollectionItem *item, int pages) {
@@ -1911,10 +2042,15 @@ void CollectionsView::dragRowTo(Row *dragged, const QPoint &globalPos) {
     }
     const int from = int(m_queueRows.indexOf(dragged));
     if (target == from) return;
-    const int base = m_list->indexOf(m_queueRows.first());
     m_queueRows.move(from, target);
     m_list->removeWidget(dragged);
-    m_list->insertWidget(base + target, dragged);
+    // Next to its new neighbour, as there are headings among the rows. Between
+    // two priorities, on the side it will stay on (Coll::moveInQueue()).
+    const Row *prev = target > 0 ? m_queueRows.at(target - 1) : nullptr;
+    const Row *next = target + 1 < m_queueRows.size() ? m_queueRows.at(target + 1) : nullptr;
+    const bool afterPrev = prev && (!next || dragged->item->priority >= prev->item->priority ||
+                                    prev->item->priority == next->item->priority);
+    m_list->insertWidget(afterPrev ? m_list->indexOf(prev) + 1 : m_list->indexOf(next), dragged);
     m_rowMoved = true;
 }
 
@@ -2058,13 +2194,26 @@ QWidget *CollectionsView::buildDetail() {
     return m_detailScroll;
 }
 
+bool CollectionsView::addSideHead(const QString &title, const QString &key) {
+    const bool open = !m_sideClosed.contains(key);
+    if (m_sideLayout->count() > 0) m_sideLayout->addSpacing(10);
+    auto *head = new coll::SideHead(title, open);
+    connect(head, &QToolButton::clicked, this, [this, key, open] {
+        if (open) m_sideClosed.insert(key);
+        else m_sideClosed.remove(key);
+        QSettings().setValue("collections/sideClosed", QStringList(m_sideClosed.begin(), m_sideClosed.end()));
+        QTimer::singleShot(0, this, [this] { refreshSide(); });
+    });
+    m_sideLayout->addWidget(head);
+    return open;
+}
+
 void CollectionsView::addSideValues(const QString &title, const QString &foldKey, const QString &allTip,
                                     const QList<QPair<QString, int>> &values, const QString &chosen,
                                     bool dots, const std::function<void(const QString &)> &pick) {
     if (values.isEmpty()) return;
-    auto *head = section(title);
-    head->setContentsMargins(0, 12, 0, 0);
-    m_sideLayout->addWidget(head);
+    // Folded away, only the one filtered by stays in sight.
+    const bool open = addSideHead(title, foldKey);
     static const QColor colors[] = {QColor(), kAmber, QColor(Theme::muted()), QColor("#4fc99a"),
                                     QColor("#b98cff"), QColor("#ff7a6b")};
     const auto isChosen = [&chosen](const QString &v) {
@@ -2079,8 +2228,9 @@ void CollectionsView::addSideValues(const QString &title, const QString &foldKey
     for (int i = 0, shown = 0; i < values.size(); ++i) {
         const auto &[value, count] = values.at(i);
         const bool on = isChosen(value);
-        if (folded && i >= kFew && !on) {
+        if ((!open || (folded && i >= kFew)) && !on) {
             ++hidden;
+            ++shown;   // its dot's colour stays its own
             continue;
         }
         auto *r = new coll::SideRow(value, QString::number(count));
@@ -2102,7 +2252,7 @@ void CollectionsView::addSideValues(const QString &title, const QString &foldKey
                 [pick, value = value, on] { pick(on ? QString() : value); });
         m_sideLayout->addWidget(r);
     }
-    if (!foldable) return;
+    if (!open || !foldable) return;
     auto *more = new coll::SideRow(folded ? L("%1 más").arg(hidden) : L("Mostrar menos"), QString());
     more->setMark(paintIcon(folded ? "chevronDown" : "chevronUp", QColor(Theme::muted()), 14).pixmap(14, 14));
     more->setMuted();
@@ -2121,8 +2271,9 @@ void CollectionsView::refreshSide() {
     clearLayout(m_sideLayout);
     const Collection *shown = current();
     if (!m_store || !shown) return;
-    m_sideLayout->addWidget(section(L("Colecciones")));
+    const bool openCollections = addSideHead(L("Colecciones"), "collections");
     for (Collection *c : m_store->collections()) {
+        if (!openCollections && c != shown) continue;
         auto *r = new coll::SideRow(c->name, QString::number(Coll::countIn(m_store->collectionItems(), c->id)));
         r->setMark(paintIcon(c->icon(), c == shown ? m_theme.accent : QColor(Theme::muted()), 16).pixmap(16, 16));
         r->setChosen(c == shown);
@@ -2130,11 +2281,13 @@ void CollectionsView::refreshSide() {
         connect(r, &QToolButton::clicked, this, [this, id] { setCurrent(id); });
         m_sideLayout->addWidget(r);
     }
-    auto *add = new coll::SideRow(L("Nueva colección"), QString());
-    add->setMark(paintIcon("plus", QColor(Theme::muted()), 14).pixmap(14, 14));
-    add->setMuted();
-    connect(add, &QToolButton::clicked, this, [this] { emit newCollectionRequested(); });
-    m_sideLayout->addWidget(add);
+    if (openCollections) {
+        auto *add = new coll::SideRow(L("Nueva colección"), QString());
+        add->setMark(paintIcon("plus", QColor(Theme::muted()), 14).pixmap(14, 14));
+        add->setMuted();
+        connect(add, &QToolButton::clicked, this, [this] { emit newCollectionRequested(); });
+        m_sideLayout->addWidget(add);
+    }
 
     // The user's own fields that group (Saga), then the tags.
     for (const CollectionField &f : filterFields(*shown)) {
@@ -2144,15 +2297,14 @@ void CollectionsView::refreshSide() {
                       m_field == key ? m_fieldGroup : QString(), false,
                       [this, key](const QString &group) { setFieldFilter(key, group); });
     }
-    addSideValues(L("Etiquetas"), QString(), L("Ver todas las etiquetas"), tagCounts(*shown), m_tag, true,
+    addSideValues(L("Etiquetas"), "tags", L("Ver todas las etiquetas"), tagCounts(*shown), m_tag, true,
                   [this](const QString &tag) { setTag(tag); });
     // PÁGINAS: the length bands, for books; a click filters, again unfilters.
     if (Coll::filtersByLength(*shown)) {
         const QHash<int, int> counts = lengthCounts(*shown);
-        auto *head = section(L(shown->unitName()).left(1).toUpper() + L(shown->unitName()).mid(1));
-        head->setContentsMargins(0, 12, 0, 0);
-        m_sideLayout->addWidget(head);
+        const bool open = addSideHead(L(shown->unitName()), "length");
         for (Coll::Length band : {Coll::Short, Coll::Medium, Coll::Long}) {
+            if (!open && m_length != band) continue;
             auto *r = new coll::SideRow(lengthText(*shown, band), QString::number(counts.value(band)));
             r->setChosen(m_length == band);
             r->setToolTip(m_length == band ? L("Quitar el filtro") : L("Ver solo «%1»").arg(lengthText(*shown, band)));
@@ -2289,12 +2441,6 @@ void CollectionsView::fillGrid(QVBoxLayout *col, const Collection &c, const QLis
         none->setObjectName("popupText");
         none->setContentsMargins(6, 4, 6, 4);
         col->addWidget(none);
-        // The way out, here: the sidebar row that filters may be scrolled away.
-        if (m_search.isEmpty() && filtering()) {
-            auto *clear = textButton("noticeAction", L("Quitar el filtro"));
-            connect(clear, &QToolButton::clicked, this, [this] { clearFilters(); });
-            col->addWidget(clear, 0, Qt::AlignLeft);
-        }
         return;
     }
     // Never picks one by itself: only what was clicked is selected, and only
@@ -2303,12 +2449,17 @@ void CollectionsView::fillGrid(QVBoxLayout *col, const Collection &c, const QLis
                      [this](const CollectionItem *i) { return i->id == m_selected; }))
         m_selected.clear();
 
+    const QList<Group> sections = groups(c, m_tab, items);
     if (!m_grid) {
-        for (int i = 0; i < items.size(); ++i) {
-            CollectionItem *item = items.at(i);
-            Row *r = row(c, item, 0, metaFor(c, item), false, c.isFinal(item->state));
-            r->setProperty("chosen", item->id == m_selected);
-            col->addWidget(r);
+        bool first = true;
+        for (const Group &g : sections) {
+            if (!g.title.isEmpty()) col->addWidget(new coll::GroupHead(g.title, int(g.items.size()), first));
+            first = false;
+            for (CollectionItem *item : g.items) {
+                Row *r = row(c, item, 0, metaFor(c, item), false, c.isFinal(item->state));
+                r->setProperty("chosen", item->id == m_selected);
+                col->addWidget(r);
+            }
         }
         return;
     }
@@ -2323,8 +2474,7 @@ void CollectionsView::fillGrid(QVBoxLayout *col, const Collection &c, const QLis
     const int columns = gridColumns(avail);
     m_gridColumns = columns;
     const int tileW = (avail - 8 * (columns - 1)) / columns;
-    for (int i = 0; i < items.size(); ++i) {
-        CollectionItem *item = items.at(i);
+    const auto addTile = [&](CollectionItem *item, int gridRow, int gridCol) {
         auto *t = new coll::Tile(item, &m_theme);
         const CollectionState *s = c.state(item->state);
         t->state = s ? L(s->name).toLower() : QString();
@@ -2354,7 +2504,24 @@ void CollectionsView::fillGrid(QVBoxLayout *col, const Collection &c, const QLis
         t->select = [this, item] { select(item); };
         t->open = [this, item] { emit editRequested(item); };
         t->menu = [this, item](const QPoint &at) { openItemMenu(item, at); };
-        grid->addWidget(t, i / columns, i % columns);
+        grid->addWidget(t, gridRow, gridCol);
+    };
+    // Each group under its heading. Short ones share a line while they fit
+    // whole: most authors have a single book, and a line each would be mostly
+    // empty.
+    int top = 0, used = 0;       // the line being filled, and its columns taken
+    for (const Group &g : sections) {
+        const int n = int(g.items.size());
+        if (used > 0 && used + n > columns) {
+            top += 2;
+            used = 0;
+        }
+        if (!g.title.isEmpty())
+            grid->addWidget(new coll::GroupHead(g.title, n, top == 0), top, used, 1, qMin(n, columns));
+        for (int i = 0; i < n; ++i)
+            addTile(g.items.at(i), top + 1 + i / columns, used + i % columns);
+        if (n > columns) top += (n - 1) / columns;   // full: the next starts a line
+        used += n;
     }
     for (int i = 0; i < columns; ++i) grid->setColumnStretch(i, 1);
     col->addWidget(host);

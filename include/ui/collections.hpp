@@ -135,6 +135,17 @@ private:
     /// "p. 212 / 496 · 43%" while in progress; empty otherwise.
     QString progressText(const Collection &c, const CollectionItem *item) const;
     QString emptyText(const QString &nothingYet) const;
+    /// A run of items under one heading: a saga, an author, a decade…
+    struct Group {
+        QString title;
+        QList<CollectionItem *> items;
+    };
+    /// @p items split by what they are sorted by, in the order they come. One
+    /// group without a title when there is nothing to split by.
+    QList<Group> groups(const Collection &c, const QString &stateId,
+                        const QList<CollectionItem *> &items) const;
+    /// The heading @p item goes under.
+    QString groupTitle(const Collection &c, const QString &stateId, const CollectionItem *item) const;
     /// The wide grid's width for tiles, and the columns that fit in it.
     int gridWidth() const;
     static int gridColumns(int width);
@@ -159,6 +170,9 @@ private:
     void addSideValues(const QString &title, const QString &foldKey, const QString &allTip,
                        const QList<QPair<QString, int>> &values, const QString &chosen, bool dots,
                        const std::function<void(const QString &)> &pick);
+    /// The title of a sidebar block; a click folds it away (remembered).
+    /// Returns whether it is open.
+    bool addSideHead(const QString &title, const QString &key);
     /// A tag, a saga or a length filters.
     bool filtering() const;
     QString filterText(const Collection &c) const;
@@ -188,6 +202,7 @@ private:
     QString m_field;            ///< The own field that filters (its key); empty: none.
     QString m_fieldGroup;       ///< The group of it shown: the saga.
     QSet<QString> m_unfolded;   ///< Sidebar blocks listing every value, not the eight most used.
+    QSet<QString> m_sideClosed; ///< Sidebar blocks folded down to their title.
     QString m_selected;         ///< Item id shown in the wide detail.
     bool m_wide = false;
     bool m_grid = true;         ///< Wide centre: tiles or rows.

@@ -205,7 +205,8 @@
   **Leído** has this year's figures and the rating.
 - **Sort** by priority (or rating), year, author by surname, title, date or
   a field of your own, such as the saga (each in reading order) —
-  each with its own direction, which a row turns round.
+  each with its own direction, which a row turns round. The list is split
+  under a heading for each saga, author, decade, month…
 - Each book has a card (double click, or right click → *Editar*): cover
   colour, author and what it sorts by, year, pages, state, progress, priority,
   rating, **tags** picked from the collection's own list (a search field
