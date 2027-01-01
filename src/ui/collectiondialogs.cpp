@@ -1247,7 +1247,8 @@ void editCollection(const Theme *theme, QWidget *host, Store *store, Collection 
             if ((key == Collection::kByAuthor && !target->has(Collection::kAuthor)) ||
                 (key == Collection::kByYear && !target->has(Collection::kYear)) ||
                 (key == Collection::kByPriority && !target->has(Collection::kPriority) &&
-                 !target->has(Collection::kRating))) {
+                 !target->has(Collection::kRating)) ||
+                (!Collection::sortKeys().contains(key) && !target->customField(key))) {
                 target->sortKey = Collection::kByTitle;
                 target->sortAscending = true;
             }

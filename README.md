@@ -203,7 +203,8 @@
   files it as read today. Under it, the next three in the queue.
 - **Pendiente** is the queue, by priority, reordered by hand with the grip;
   **Leído** has this year's figures and the rating.
-- **Sort** by priority (or rating), year, author by surname, title or date —
+- **Sort** by priority (or rating), year, author by surname, title, date or
+  a field of your own, such as the saga (each in reading order) —
   each with its own direction, which a row turns round.
 - Each book has a card (double click, or right click → *Editar*): cover
   colour, author and what it sorts by, year, pages, state, progress, priority,
@@ -213,7 +214,7 @@
   opened on its page.
 - **Tags of your own** per collection, renamed or removed in *Editar
   colección* — on every item that has them at once.
-- **Filter** by tag or, in a library, by length — up to 250 pages, 251–500 or
+- **Filter** by tag, by saga (or another field of your own) or, in a library, by length — up to 250 pages, 251–500 or
   over 500 — from the sidebar when wide or the filter button when narrow.
 - New collections come from a template — Libros, Películas, Series, Juegos,
   Discos or En blanco — with states you can rename, reorder, add or remove,

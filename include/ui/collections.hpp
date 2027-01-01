@@ -4,7 +4,9 @@
 #include <QHash>
 #include <QList>
 #include <QPointer>
+#include <QSet>
 #include <QWidget>
+#include <functional>
 
 #include "core/collection.hpp"
 #include "ui/theme.hpp"
@@ -144,7 +146,20 @@ private:
     void openTagMenu(QWidget *anchor);
     void setTag(const QString &tag);
     void setLength(Coll::Length length);
-    /// A tag or a length filters.
+    /// Filters by a group of one of the user's own fields: a saga (1.3.18).
+    void setFieldFilter(const QString &key, const QString &group);
+    void openFieldMenu(const QString &key, QWidget *anchor);
+    bool isFieldFilter(const QString &key, const QString &group) const;
+    void clearFilters();
+    /// The fields to filter by, with the one filtering now always among them.
+    QList<CollectionField> filterFields(const Collection &c) const;
+    void refreshFiltered();
+    /// A block of the sidebar: values with their counts, a click filters. The
+    /// eight most used, the rest behind "N más".
+    void addSideValues(const QString &title, const QString &foldKey, const QString &allTip,
+                       const QList<QPair<QString, int>> &values, const QString &chosen, bool dots,
+                       const std::function<void(const QString &)> &pick);
+    /// A tag, a saga or a length filters.
     bool filtering() const;
     QString filterText(const Collection &c) const;
     static QString lengthText(const Collection &c, Coll::Length length);
@@ -170,7 +185,9 @@ private:
     QString m_tab;              ///< State id; empty: Todos (wide only).
     QString m_search;
     QString m_tag;              ///< Wide mode's tag filter; empty: none.
-    bool m_allTags = false;     ///< The sidebar lists every tag, not the eight most used.
+    QString m_field;            ///< The own field that filters (its key); empty: none.
+    QString m_fieldGroup;       ///< The group of it shown: the saga.
+    QSet<QString> m_unfolded;   ///< Sidebar blocks listing every value, not the eight most used.
     QString m_selected;         ///< Item id shown in the wide detail.
     bool m_wide = false;
     bool m_grid = true;         ///< Wide centre: tiles or rows.

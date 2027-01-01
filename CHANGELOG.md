@@ -4,6 +4,21 @@ All notable changes to Tagoror are recorded here. Versions follow
 [semantic versioning](https://semver.org), and the format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.18] — 2027-01-01
+
+### Added
+
+- **Colecciones: sort and filter by saga.** Saga, or any other field of your
+  own, is now in the sort menu and among the filters: in the sidebar when
+  wide, in the filter button when narrow.
+  - **Sorted by saga**, each one is in reading order: by its number if it has
+    one, else by year. What belongs to none goes last, and the lists say the
+    saga under the title.
+  - **Numbered sagas count as one.** *Mistborn 1*, *Mistborn #2* and
+    *Mistborn (3)* are all filtered as *Mistborn*.
+  - Saga is always offered as a filter; other fields, once two items share a
+    value.
+
 ## [1.3.17] — 2026-12-29
 
 ### Fixed

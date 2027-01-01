@@ -8,7 +8,9 @@
 #include <QImage>
 #include <QImageReader>
 #include <QPainter>
+#include <QRegularExpression>
 #include <algorithm>
+#include <limits>
 
 namespace {
 
@@ -112,8 +114,15 @@ QJsonObject Collection::toJson() const {
     for (const CollectionField &f : custom) cu.append(f.toJson());
     o["custom"] = cu;
     o["tags"] = QJsonArray::fromStringList(tags);
-    o["sort"] = sortKey;
-    o["ascending"] = sortAscending;
+    // By one of the user's own fields (1.3.18) it goes apart: the web and older
+    // versions do not know it, and read the usual order instead.
+    const bool byField = customField(sortKey) != nullptr;
+    o["sort"] = byField ? QString(kByPriority) : sortKey;
+    o["ascending"] = byField ? defaultAscending(kByPriority) : sortAscending;
+    if (byField) {
+        o["sortField"] = sortKey;
+        o["sortFieldAscending"] = sortAscending;
+    }
     o["goal"] = goal;
     o["pos"] = pos;
     o["updated"] = double(updatedMs);
@@ -153,6 +162,10 @@ Collection *Collection::fromJson(const QJsonObject &o) {
     c->sortKey = o["sort"].toString(kByPriority);
     if (!sortKeys().contains(c->sortKey)) c->sortKey = kByPriority;
     c->sortAscending = o.contains("ascending") ? o["ascending"].toBool() : defaultAscending(c->sortKey);
+    if (const QString field = o["sortField"].toString(); c->customField(field)) {
+        c->sortKey = field;
+        c->sortAscending = o["sortFieldAscending"].toBool(true);
+    }
     c->goal = qMax(0, o["goal"].toInt());
     c->pos = o["pos"].toInt();
     c->updatedMs = qint64(o["updated"].toDouble());
@@ -262,6 +275,30 @@ QList<CollectionItem *> sorted(const QList<CollectionItem *> &items, const Colle
     QCollator collator(Lang::locale());
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     collator.setNumericMode(true);
+
+    // One of the user's own fields, as Saga: by group, then in reading order
+    // whichever way the groups go — by number, else by year, else by title.
+    // What has none goes last either way.
+    if (c.customField(key)) {
+        QHash<const CollectionItem *, FieldValue> values;
+        for (const CollectionItem *i : std::as_const(out)) values.insert(i, fieldOf(i, key));
+        std::stable_sort(out.begin(), out.end(), [&](const CollectionItem *a, const CollectionItem *b) {
+            const FieldValue va = values.value(a), vb = values.value(b);
+            if (va.group.isEmpty() != vb.group.isEmpty()) return vb.group.isEmpty();
+            int r = collator.compare(va.group, vb.group);
+            if (r != 0) return asc ? r < 0 : r > 0;
+            if (!va.group.isEmpty()) {
+                // Unnumbered and undated ones after those that are.
+                const double last = std::numeric_limits<double>::infinity();
+                const double na = va.number < 0 ? last : va.number, nb = vb.number < 0 ? last : vb.number;
+                if (na != nb) return na < nb;
+                if (a->year != b->year) return b->year == 0 || (a->year != 0 && a->year < b->year);
+            }
+            r = collator.compare(a->title, b->title);
+            return r != 0 ? r < 0 : tieBreak(a, b) < 0;
+        });
+        return out;
+    }
 
     const auto primary = [&](const CollectionItem *a, const CollectionItem *b) -> int {
         if (key == Collection::kByPriority)
@@ -433,6 +470,56 @@ void remapTags(const QList<CollectionItem *> &items, const QString &collectionId
         }
         i->tags = out;
     }
+}
+
+FieldValue splitField(const QString &value) {
+    FieldValue out;
+    out.group = value.simplified();
+    // A number of up to two digits at the end, set apart from the name: "1984"
+    // and "Warhammer 40000" are names.
+    static const QRegularExpression numbered(
+        QStringLiteral("^(.*[^\\s,;:#(\\[·–—-])[\\s,;:#(\\[·–—-]+(\\d{1,2}(?:[.,]\\d)?)(?:\\s*/\\s*\\d+)?[)\\]]?$"));
+    const QRegularExpressionMatch m = numbered.match(out.group);
+    if (m.hasMatch()) {
+        out.group = m.captured(1);
+        out.number = m.captured(2).replace(',', '.').toDouble();
+    }
+    return out;
+}
+
+FieldValue fieldOf(const CollectionItem *item, const QString &key) {
+    return splitField(item->extra.value(key).toString());
+}
+
+QList<QPair<QString, int>> fieldGroups(const QList<CollectionItem *> &items, const Collection &c,
+                                       const QString &key) {
+    QHash<QString, QPair<QString, int>> byLower;
+    for (const CollectionItem *i : items) {
+        if (i->collection != c.id) continue;
+        const QString group = fieldOf(i, key).group;
+        if (group.isEmpty()) continue;
+        QPair<QString, int> &g = byLower[group.toLower()];
+        if (g.first.isEmpty()) g.first = group;
+        ++g.second;
+    }
+    QList<QPair<QString, int>> out = byLower.values();
+    std::sort(out.begin(), out.end(), [](const QPair<QString, int> &a, const QPair<QString, int> &b) {
+        return a.second != b.second ? a.second > b.second
+                                    : QString::localeAwareCompare(a.first, b.first) < 0;
+    });
+    return out;
+}
+
+QList<CollectionField> filterFields(const QList<CollectionItem *> &items, const Collection &c) {
+    QList<CollectionField> out;
+    for (const CollectionField &f : c.custom) {
+        if (f.name.trimmed().isEmpty()) continue;
+        const QList<QPair<QString, int>> groups = fieldGroups(items, c, f.key);
+        if (groups.isEmpty()) continue;
+        // Largest first: the first one tells whether any is shared.
+        if (groups.first().second > 1 || f.name.contains("saga", Qt::CaseInsensitive)) out << f;
+    }
+    return out;
 }
 
 int finishedIn(const QList<CollectionItem *> &items, const Collection &c, int year) {

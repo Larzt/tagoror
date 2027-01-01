@@ -860,6 +860,9 @@ const QHash<QString, QString> &table() {
         {"Mostrar menos", "Show less"},
         {"Ver todas las etiquetas", "Show all tags"},
         {"Buscar etiqueta…", "Search tags…"},
+        // 1.3.18: filtering by a field of the user's own (Saga).
+        {"Ver todo", "Show all"},
+        {"Buscar…", "Search…"},
         {"Nombre de la etiqueta", "Tag name"},
         {"En 1 elemento", "On 1 item"},
         {"En %1 elementos", "On %1 items"},

@@ -1005,6 +1005,8 @@ void CollectionsView::setCurrent(const QString &id) {
     m_tab.clear();
     m_selected.clear();
     m_tag.clear();
+    m_field.clear();
+    m_fieldGroup.clear();
     m_length = Coll::AnyLength;
     refresh();
     emit currentChanged();
@@ -1095,6 +1097,11 @@ void CollectionsView::refresh() {
         const QString inProgress = c->inProgressState();
         m_tab = inProgress.isEmpty() ? c->firstState() : inProgress;
     }
+    // The field that filtered was removed from the collection.
+    if (!m_field.isEmpty() && !c->customField(m_field)) {
+        m_field.clear();
+        m_fieldGroup.clear();
+    }
     applyLayout();
     refreshTabs();
     refreshBody();
@@ -1173,7 +1180,8 @@ void CollectionsView::refreshTabs() {
     }
     // Wide, the sidebar has the filters; narrow, this button, in the accent
     // while one is on.
-    m_tagBtn->setVisible(!m_wide && (filtering() || Coll::filtersByLength(*c) || !tagCounts(*c).isEmpty()));
+    m_tagBtn->setVisible(!m_wide && (filtering() || Coll::filtersByLength(*c) || !tagCounts(*c).isEmpty() ||
+                                      !filterFields(*c).isEmpty()));
     m_tagBtn->setIcon(paintIcon("tag", filtering() ? m_theme.accent : QColor(Theme::muted())));
     m_tagBtn->setToolTip(filtering() ? filterText(*c) : L("Filtrar"));
     m_gridBtn->setProperty("chosen", m_grid);
@@ -1188,6 +1196,7 @@ void CollectionsView::refreshTabs() {
     else if (c->sortKey == Collection::kByYear) name = L("Publicación");
     else if (c->sortKey == Collection::kByAuthor) name = L(c->authorLabel());
     else if (c->sortKey == Collection::kByTitle) name = L("Título");
+    else if (const CollectionField *f = c->customField(c->sortKey)) name = f->name.trimmed();
     else name = finished ? L("Terminado") : L("Añadido");
     m_sortBtn->setText(name + (c->sortAscending ? " ↑" : " ↓"));
 }
@@ -1203,6 +1212,7 @@ QList<CollectionItem *> CollectionsView::visible(const Collection &c, const QStr
 bool CollectionsView::matches(const CollectionItem *item) const {
     if (!m_tag.isEmpty() && !item->tags.contains(m_tag)) return false;
     if (m_length != Coll::AnyLength && Coll::lengthOf(item) != m_length) return false;
+    if (!m_field.isEmpty() && !isFieldFilter(m_field, Coll::fieldOf(item, m_field).group)) return false;
     if (m_search.isEmpty()) return true;
     if (item->title.contains(m_search, Qt::CaseInsensitive)) return true;
     if (item->author.contains(m_search, Qt::CaseInsensitive)) return true;
@@ -1220,10 +1230,7 @@ void CollectionsView::refreshBody() {
     // the way out.
     if (!m_wide && filtering()) {
         auto *clear = textButton("noticeAction", L("Quitar el filtro"));
-        connect(clear, &QToolButton::clicked, this, [this] {
-            m_length = Coll::AnyLength;
-            setTag(QString());
-        });
+        connect(clear, &QToolButton::clicked, this, [this] { clearFilters(); });
         m_list->addWidget(sectionRow(filterText(*c), clear));
     }
     const QString selected = m_selected;
@@ -1283,6 +1290,11 @@ Row *CollectionsView::row(const Collection &c, CollectionItem *item, int number,
     QString sub = c.has(Collection::kAuthor) ? item->author : QString();
     if (rating && c.has(Collection::kYear) && item->year > 0)
         sub = sub.isEmpty() ? QString::number(item->year) : sub + " · " + QString::number(item->year);
+    // Sorted by a field of the user's own, what it says comes first: the saga.
+    if (c.customField(c.sortKey)) {
+        const QString value = item->extra.value(c.sortKey).toString().simplified();
+        if (!value.isEmpty()) sub = sub.isEmpty() ? value : value + " · " + sub;
+    }
     if (!sub.isEmpty()) texts->addWidget(elided(sub, "collSub", QColor(Theme::muted())));
     // In progress, its bar, as on the reading card: the wide list's rows are
     // the only place the Todos and Leyendo tabs show it.
@@ -1355,6 +1367,8 @@ void CollectionsView::fillList(QVBoxLayout *col, const Collection &c, const QStr
         caption = L("Por %1").arg(L(c.authorLabel()).toLower());
     } else if (c.sortKey == Collection::kByTitle) {
         caption = L("Por título");
+    } else if (const CollectionField *f = c.customField(c.sortKey)) {
+        caption = L("Por %1").arg(f->name.trimmed().toLower());
     } else {
         caption = L("Por fecha añadido");
     }
@@ -1590,6 +1604,7 @@ void CollectionsView::fillFinished(QVBoxLayout *col, const Collection &c, const 
     else if (c.sortKey == Collection::kByYear) caption = L("Por año de publicación");
     else if (c.sortKey == Collection::kByAuthor) caption = L("Por %1").arg(L(c.authorLabel()).toLower());
     else if (c.sortKey == Collection::kByTitle) caption = L("Por título");
+    else if (const CollectionField *f = c.customField(c.sortKey)) caption = L("Por %1").arg(f->name.trimmed().toLower());
     else caption = L("Por fecha de fin");
     col->addWidget(sectionRow(caption, nullptr));
     if (items.isEmpty()) {
@@ -1648,6 +1663,38 @@ QList<QPair<QString, int>> CollectionsView::tagCounts(const Collection &c) const
 /// Filters by @p tag (empty: none), in both modes.
 void CollectionsView::setTag(const QString &tag) {
     m_tag = tag;
+    refreshFiltered();
+}
+
+/// Filters by @p group of the own field @p key (empty: none), in both modes.
+void CollectionsView::setFieldFilter(const QString &key, const QString &group) {
+    m_field = group.isEmpty() ? QString() : key;
+    m_fieldGroup = group;
+    refreshFiltered();
+}
+
+bool CollectionsView::isFieldFilter(const QString &key, const QString &group) const {
+    return !m_field.isEmpty() && m_field == key && group.compare(m_fieldGroup, Qt::CaseInsensitive) == 0;
+}
+
+QList<CollectionField> CollectionsView::filterFields(const Collection &c) const {
+    if (!m_store) return {};
+    QList<CollectionField> out = Coll::filterFields(m_store->collectionItems(), c);
+    const CollectionField *now = c.customField(m_field);
+    if (now && std::none_of(out.begin(), out.end(), [now](const CollectionField &f) { return f.key == now->key; }))
+        out << *now;
+    return out;
+}
+
+void CollectionsView::clearFilters() {
+    m_tag.clear();
+    m_field.clear();
+    m_fieldGroup.clear();
+    m_length = Coll::AnyLength;
+    refreshFiltered();
+}
+
+void CollectionsView::refreshFiltered() {
     refreshTabs();
     refreshBody();
     if (m_wide) refreshSide();
@@ -1656,12 +1703,12 @@ void CollectionsView::setTag(const QString &tag) {
 /// Filters by length (1.3.3), in both modes.
 void CollectionsView::setLength(Coll::Length length) {
     m_length = length;
-    refreshTabs();
-    refreshBody();
-    if (m_wide) refreshSide();
+    refreshFiltered();
 }
 
-bool CollectionsView::filtering() const { return !m_tag.isEmpty() || m_length != Coll::AnyLength; }
+bool CollectionsView::filtering() const {
+    return !m_tag.isEmpty() || !m_field.isEmpty() || m_length != Coll::AnyLength;
+}
 
 /// "Hasta 250 p.", "251–500 p.", "Más de 500 p.".
 QString CollectionsView::lengthText(const Collection &c, Coll::Length length) {
@@ -1677,6 +1724,7 @@ QString CollectionsView::lengthText(const Collection &c, Coll::Length length) {
 /// What filters, in words: "Solo «Fantasía» · Hasta 250 p.".
 QString CollectionsView::filterText(const Collection &c) const {
     QStringList parts;
+    if (!m_field.isEmpty()) parts << L("Solo «%1»").arg(m_fieldGroup);
     if (!m_tag.isEmpty()) parts << L("Solo «%1»").arg(m_tag);
     if (m_length != Coll::AnyLength) parts << lengthText(c, m_length);
     return parts.join(" · ");
@@ -1705,6 +1753,23 @@ void CollectionsView::openTagMenu(QWidget *anchor) {
             const QString hint = band == Coll::AnyLength ? QString() : QString::number(counts.value(band));
             menu->addShortcutItem(m_length == band ? "check" : "", lengthText(*c, band), hint, [self, band] {
                 if (self) self->setLength(band);
+            });
+        }
+        menu->addSeparator();
+    }
+    // Saga and the like, each behind a row: with their lists here the menu
+    // would not fit on a small screen.
+    const QList<CollectionField> fields = filterFields(*c);
+    if (!fields.isEmpty()) {
+        menu->addHeader(L("Campos"));
+        QPointer<QWidget> at(anchor);
+        for (const CollectionField &f : fields) {
+            const QString key = f.key;
+            const QString name = f.name.trimmed();
+            menu->addShortcutItem(m_field == key ? "check" : "",
+                                  m_field == key ? name + ": " + m_fieldGroup : name + "…", QString(),
+                                  [self, key, at] {
+                if (self && at) self->openFieldMenu(key, at);
             });
         }
         menu->addSeparator();
@@ -1743,6 +1808,35 @@ void CollectionsView::openTagMenu(QWidget *anchor) {
     menu->showUnder(anchor);
 }
 
+/// Narrow: the groups of one own field, to filter by one.
+void CollectionsView::openFieldMenu(const QString &key, QWidget *anchor) {
+    const Collection *c = current();
+    const CollectionField *f = c ? c->customField(key) : nullptr;
+    if (!f) return;
+    auto *menu = new Popup(m_theme, this);
+    QPointer<CollectionsView> self(this);
+    menu->addHeader(f->name.trimmed());
+    menu->addShortcutItem(m_field == key ? "" : "check", L("Cualquiera"), QString(), [self, key] {
+        if (self) self->setFieldFilter(key, QString());
+    });
+    const QList<QPair<QString, int>> groups = Coll::fieldGroups(m_store->collectionItems(), *c, key);
+    const auto pick = [self, key](const QString &group) {
+        if (self) self->setFieldFilter(key, group);
+    };
+    if (groups.size() > 8) {
+        QStringList names;
+        for (const auto &[group, count] : groups) names << group;
+        menu->addSearchList(L("Buscar…"), names, QString(), pick);
+    } else {
+        for (const auto &[group, count] : groups) {
+            const QString g = group;
+            menu->addShortcutItem(isFieldFilter(key, g) ? "check" : "", g, QString::number(count),
+                                  [pick, g] { pick(g); });
+        }
+    }
+    menu->showUnder(anchor);
+}
+
 void CollectionsView::openSortMenu(QWidget *anchor) {
     Collection *c = current();
     if (!c) return;
@@ -1751,7 +1845,7 @@ void CollectionsView::openSortMenu(QWidget *anchor) {
         QString key, label, hint;
         bool shown;
     };
-    const QList<Option> options{
+    QList<Option> options{
         {Collection::kByPriority, finished ? L("Valoración") : L("Prioridad"),
          finished ? L("valoración") : L("cola"),
          finished ? c->has(Collection::kRating) : c->has(Collection::kPriority)},
@@ -1760,6 +1854,8 @@ void CollectionsView::openSortMenu(QWidget *anchor) {
         {Collection::kByTitle, L("Título"), QStringLiteral("A–Z"), true},
         {Collection::kByAdded, finished ? L("Terminado") : L("Añadido"), L("fecha"), true},
     };
+    for (const CollectionField &f : c->custom)   // Saga, and the like
+        if (!f.name.trimmed().isEmpty()) options.append({f.key, f.name.trimmed(), QStringLiteral("A–Z"), true});
     auto *menu = new Popup(m_theme, this);
     menu->addHeader(L("ORDENAR POR"));
     QPointer<CollectionsView> self(this);
@@ -1785,7 +1881,7 @@ void CollectionsView::openSortMenu(QWidget *anchor) {
     if (k == Collection::kByPriority)
         words = finished ? (asc ? L("Peor valorados primero") : L("Mejor valorados primero"))
                          : (asc ? L("Baja primero") : L("Alta primero"));
-    else if (k == Collection::kByAuthor || k == Collection::kByTitle)
+    else if (k == Collection::kByAuthor || k == Collection::kByTitle || c->customField(k))
         words = asc ? QStringLiteral("A → Z") : QStringLiteral("Z → A");
     else
         words = asc ? L("Más antiguos primero") : L("Más recientes primero");
@@ -1962,6 +2058,63 @@ QWidget *CollectionsView::buildDetail() {
     return m_detailScroll;
 }
 
+void CollectionsView::addSideValues(const QString &title, const QString &foldKey, const QString &allTip,
+                                    const QList<QPair<QString, int>> &values, const QString &chosen,
+                                    bool dots, const std::function<void(const QString &)> &pick) {
+    if (values.isEmpty()) return;
+    auto *head = section(title);
+    head->setContentsMargins(0, 12, 0, 0);
+    m_sideLayout->addWidget(head);
+    static const QColor colors[] = {QColor(), kAmber, QColor(Theme::muted()), QColor("#4fc99a"),
+                                    QColor("#b98cff"), QColor("#ff7a6b")};
+    const auto isChosen = [&chosen](const QString &v) {
+        return !chosen.isEmpty() && v.compare(chosen, Qt::CaseInsensitive) == 0;
+    };
+    // The eight most used, and the rest behind "N más" (1.3.15: before, the
+    // rest were not there at all). The one filtered by is always shown.
+    constexpr int kFew = 8;
+    const bool foldable = values.size() > kFew + 1;
+    const bool folded = foldable && !m_unfolded.contains(foldKey);
+    int hidden = 0;
+    for (int i = 0, shown = 0; i < values.size(); ++i) {
+        const auto &[value, count] = values.at(i);
+        const bool on = isChosen(value);
+        if (folded && i >= kFew && !on) {
+            ++hidden;
+            continue;
+        }
+        auto *r = new coll::SideRow(value, QString::number(count));
+        if (dots) {
+            QPixmap dot(16, 16);
+            dot.fill(Qt::transparent);
+            QPainter p(&dot);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(Qt::NoPen);
+            p.setBrush(shown == 0 ? m_theme.accent : colors[shown % 6]);
+            p.drawEllipse(QRectF(4, 4, 8, 8));
+            p.end();
+            r->setMark(dot);
+        }
+        ++shown;
+        r->setChosen(on);
+        r->setToolTip(on ? L("Quitar el filtro") : L("Ver solo «%1»").arg(value));
+        connect(r, &QToolButton::clicked, this,
+                [pick, value = value, on] { pick(on ? QString() : value); });
+        m_sideLayout->addWidget(r);
+    }
+    if (!foldable) return;
+    auto *more = new coll::SideRow(folded ? L("%1 más").arg(hidden) : L("Mostrar menos"), QString());
+    more->setMark(paintIcon(folded ? "chevronDown" : "chevronUp", QColor(Theme::muted()), 14).pixmap(14, 14));
+    more->setMuted();
+    if (folded) more->setToolTip(allTip);
+    connect(more, &QToolButton::clicked, this, [this, foldKey, folded] {
+        if (folded) m_unfolded.insert(foldKey);
+        else m_unfolded.remove(foldKey);
+        QTimer::singleShot(0, this, [this] { refreshSide(); });
+    });
+    m_sideLayout->addWidget(more);
+}
+
 /// The collections with their counts, the current one's tags (a click filters
 /// by one) and, if it has one, the yearly goal.
 void CollectionsView::refreshSide() {
@@ -1983,71 +2136,16 @@ void CollectionsView::refreshSide() {
     connect(add, &QToolButton::clicked, this, [this] { emit newCollectionRequested(); });
     m_sideLayout->addWidget(add);
 
-    // Tags, by how many items carry them.
-    QHash<QString, int> counts;
-    for (const CollectionItem *i : m_store->collectionItems())
-        if (i->collection == shown->id)
-            for (const QString &t : i->tags) ++counts[t];
-    if (!counts.isEmpty()) {
-        QStringList tags = counts.keys();
-        std::sort(tags.begin(), tags.end(), [&counts](const QString &a, const QString &b) {
-            // Ties alphabetically as a reader expects: Épica with the E's.
-            return counts.value(a) != counts.value(b) ? counts.value(a) > counts.value(b)
-                                                      : QString::localeAwareCompare(a, b) < 0;
-        });
-        auto *head = section(L("Etiquetas"));
-        head->setContentsMargins(0, 12, 0, 0);
-        m_sideLayout->addWidget(head);
-        static const QColor dots[] = {QColor(), kAmber, QColor(Theme::muted()), QColor("#4fc99a"),
-                                      QColor("#b98cff"), QColor("#ff7a6b")};
-        // The eight most used, and the rest behind "N más" (1.3.15: before, the
-        // rest were not there at all). The one filtered by is always shown.
-        constexpr int kFew = 8;
-        const bool folded = !m_allTags && tags.size() > kFew + 1;
-        coll::SideRow *more = nullptr;
-        if (folded) {
-            const int chosen = int(tags.indexOf(m_tag));
-            const int hidden = int(tags.size()) - kFew;
-            tags = tags.mid(0, kFew) + (chosen >= kFew ? QStringList{m_tag} : QStringList());
-            more = new coll::SideRow(L("%1 más").arg(hidden - (chosen >= kFew ? 1 : 0)), QString());
-            more->setMark(paintIcon("chevronDown", QColor(Theme::muted()), 14).pixmap(14, 14));
-            more->setMuted();
-            more->setToolTip(L("Ver todas las etiquetas"));
-            connect(more, &QToolButton::clicked, this, [this] {
-                m_allTags = true;
-                QTimer::singleShot(0, this, [this] { refreshSide(); });
-            });
-        }
-        for (int i = 0; i < tags.size(); ++i) {
-            const QString tag = tags.at(i);
-            auto *r = new coll::SideRow(tag, QString::number(counts.value(tag)));
-            QPixmap dot(16, 16);
-            dot.fill(Qt::transparent);
-            QPainter p(&dot);
-            p.setRenderHint(QPainter::Antialiasing);
-            p.setPen(Qt::NoPen);
-            p.setBrush(i == 0 ? m_theme.accent : dots[i % 6]);
-            p.drawEllipse(QRectF(4, 4, 8, 8));
-            p.end();
-            r->setMark(dot);
-            r->setChosen(tag == m_tag);
-            r->setToolTip(tag == m_tag ? L("Quitar el filtro") : L("Ver solo «%1»").arg(tag));
-            connect(r, &QToolButton::clicked, this, [this, tag] { setTag(m_tag == tag ? QString() : tag); });
-            m_sideLayout->addWidget(r);
-        }
-        if (more) {
-            m_sideLayout->addWidget(more);
-        } else if (m_allTags && counts.size() > kFew + 1) {
-            auto *less = new coll::SideRow(L("Mostrar menos"), QString());
-            less->setMark(paintIcon("chevronUp", QColor(Theme::muted()), 14).pixmap(14, 14));
-            less->setMuted();
-            connect(less, &QToolButton::clicked, this, [this] {
-                m_allTags = false;
-                QTimer::singleShot(0, this, [this] { refreshSide(); });
-            });
-            m_sideLayout->addWidget(less);
-        }
+    // The user's own fields that group (Saga), then the tags.
+    for (const CollectionField &f : filterFields(*shown)) {
+        const QString key = f.key;
+        addSideValues(f.name.trimmed(), key, L("Ver todo"),
+                      Coll::fieldGroups(m_store->collectionItems(), *shown, key),
+                      m_field == key ? m_fieldGroup : QString(), false,
+                      [this, key](const QString &group) { setFieldFilter(key, group); });
     }
+    addSideValues(L("Etiquetas"), QString(), L("Ver todas las etiquetas"), tagCounts(*shown), m_tag, true,
+                  [this](const QString &tag) { setTag(tag); });
     // PÁGINAS: the length bands, for books; a click filters, again unfilters.
     if (Coll::filtersByLength(*shown)) {
         const QHash<int, int> counts = lengthCounts(*shown);
@@ -2194,10 +2292,7 @@ void CollectionsView::fillGrid(QVBoxLayout *col, const Collection &c, const QLis
         // The way out, here: the sidebar row that filters may be scrolled away.
         if (m_search.isEmpty() && filtering()) {
             auto *clear = textButton("noticeAction", L("Quitar el filtro"));
-            connect(clear, &QToolButton::clicked, this, [this] {
-                m_length = Coll::AnyLength;
-                setTag(QString());
-            });
+            connect(clear, &QToolButton::clicked, this, [this] { clearFilters(); });
             col->addWidget(clear, 0, Qt::AlignLeft);
         }
         return;

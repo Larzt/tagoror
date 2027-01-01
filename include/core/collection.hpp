@@ -84,6 +84,8 @@ struct Collection {
     static constexpr const char *kByAuthor = "author";
     static constexpr const char *kByTitle = "title";
     static constexpr const char *kByAdded = "added";
+    /// 1.3.18: besides these, sortKey can be the key of one of the user's own
+    /// fields (a book's Saga).
     static QStringList sortKeys() { return {kByPriority, kByYear, kByAuthor, kByTitle, kByAdded}; }
     /// The direction each key starts in: high priority first, the rest oldest
     /// or A first, and the newest additions first.
@@ -125,6 +127,12 @@ struct Collection {
     static QString templateIcon(Template t);
 
     bool has(const QString &field) const { return fields.contains(field); }
+    /// The user's own field with @p key; null when @p key is not one.
+    const CollectionField *customField(const QString &key) const {
+        for (const CollectionField &f : custom)
+            if (f.key == key) return &f;
+        return nullptr;
+    }
     int stateIndex(const QString &stateId) const {
         for (int i = 0; i < states.size(); ++i)
             if (states.at(i).id == stateId) return i;
@@ -273,6 +281,24 @@ bool hasTag(const QStringList &list, const QString &tag);
 /// not turn the A into C. Two that end up the same are kept once.
 void remapTags(const QList<CollectionItem *> &items, const QString &collectionId,
                const QHash<QString, QString> &byLower);
+/// 1.3.18: a value of one of the user's own fields, split into the group it
+/// belongs to and its place in it: "Mistborn 2", "Mistborn #2", "Mistborn, 2"
+/// and "Mistborn (2)" are all the second of Mistborn.
+struct FieldValue {
+    QString group;            ///< "Mistborn"; empty: nothing filled in.
+    double number = -1;       ///< 2; -1: not numbered.
+};
+FieldValue splitField(const QString &value);
+FieldValue fieldOf(const CollectionItem *item, const QString &key);
+/// The groups of field @p key among @p c's items with how many are in each,
+/// the largest first. Compared without case, so "Mistborn" and "mistborn" are
+/// one.
+QList<QPair<QString, int>> fieldGroups(const QList<CollectionItem *> &items, const Collection &c,
+                                       const QString &key);
+/// The user's own fields worth filtering by: Saga, and any other in which
+/// some value is shared. A field of free notes, different in every item,
+/// would only fill the sidebar.
+QList<CollectionField> filterFields(const QList<CollectionItem *> &items, const Collection &c);
 /// Moves @p item to @p index inside @p order (the queue as shown), giving it a
 /// queuePos between its new neighbours and, if it lands among another
 /// priority, that priority.
